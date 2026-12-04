@@ -1,0 +1,753 @@
+================================================================================
+
+BURNBRAKE — COMPLETE MASTER BLUEPRINT (SOLO BUILD EDITION)
+
+Tagline: "The AI Spend Circuit Breaker — Diagnose & Stop Runaway Agent Costs"
+
+Zyrelyx Global AI Hackathon | Build Sprint: Dec 1–7, 2026
+
+Official Cutoff: Dec 6, 2026 @ 9:00 PM PST (Dec 7, 2026 @ 10:30 AM IST)
+
+Safe Personal Target: Sunday, Dec 6, 2026 @ 9:00 PM IST
+
+================================================================================
+
+
+
+--------------------------------------------------------------------------------
+
+PART 1: THE IDEA & WHY IT WINS (PLAIN ENGLISH)
+
+--------------------------------------------------------------------------------
+
+One-Line Pitch:
+
+"The CFO's best friend — an AI spend circuit breaker that audits your other AI
+
+agents, shows exactly where you're burning money, and automatically stops the leak."
+
+
+
+Core Positioning:
+
+- Existing tools (Helicone, Langfuse, LangSmith) are the X-RAY: they show you
+
+  what you spent after the bill arrives.
+
+- BurnBrake is the SURGEON: it sits between your AI app and the AI provider,
+
+  diagnoses wasted money (loops, bloated prompts, oversized models), and blocks
+
+  or downgrades wasteful calls in real time.
+
+
+
+Why We Do NOT Build a Multi-User "Business Playground":
+
+- Letting strangers connect live company agents requires login systems, key
+
+  vaults, and abuse protection (12+ hours wasted, zero rubric points).
+
+- Instead, we include two built-in interactive features on the dashboard:
+
+  1. "Simulate Wasteful Agents" button: triggers two realistic broken bots
+
+     (ResearchBot repeating the same question; SummaryBot using an expensive
+
+     model for 1-word answers) so judges see live waste immediately.
+
+  2. "Custom Prompt Tester" box: lets any judge type their own prompt, pick a
+
+     simulated expensive model, send it through our proxy, and watch it get
+
+     audited and stopped live.
+
+
+
+Key 2026 Research Insights Built Into Our Report:
+
+- Compounding Loop Trap: A 30-step agent loop costs 9x more than a 10-step loop
+
+  because the agent re-reads its growing history on every single step.
+
+- Structural Prompt Bloat: Many agents send massive system instructions
+
+  (>15x larger than the answer) on every single call.
+
+- Active Gateway Protection: Combining a circuit breaker (blocks loops after 3
+
+  identical calls) + automatic model downgrade cuts waste immediately.
+
+
+
+--------------------------------------------------------------------------------
+
+PART 2: ACCOUNTS & KEYS TO CREATE FIRST (15 MINUTES)
+
+--------------------------------------------------------------------------------
+
+Create these 6 free accounts before writing code:
+
+
+
+1. Google AI Studio (https://aistudio.google.com)
+
+   - Create an API key (100% free tier, no credit card needed).
+
+   - Active Dec 2026 models used in this project:
+
+     * Inference: `gemini-3.5-flash-lite` (LiteLLM: `gemini/gemini-3.5-flash-lite`)
+
+     * Embeddings: `gemini-embedding-001` with `output_dimensionality=768`
+
+   - Save as: GEMINI_API_KEY
+
+
+
+2. Neon Database (https://neon.tech)
+
+   - Create 1 free PostgreSQL project named `burnbrake`.
+
+   - Open the SQL Editor and run the SQL script in Part 4 below.
+
+   - Copy the pooled connection string (`postgresql://...sslmode=require`).
+
+   - Save as: DATABASE_URL
+
+
+
+3. GitHub (https://github.com)
+
+   - Create 1 repository named `burnbrake` (keep Private while building, switch
+
+     to Public before submitting on Devpost).
+
+
+
+4. Render (https://render.com)
+
+   - Create 1 Web Service (Python) named `burnbrake-api` connected to your
+
+     `burnbrake` repo.
+
+   - Root Directory: `backend`
+
+   - Build Command: `pip install -r requirements.txt`
+
+   - Start Command: `uvicorn main:app --host 0.0.0.0 --port $PORT`
+
+   - Add environment variables: GEMINI_API_KEY, DATABASE_URL
+
+
+
+5. Vercel (https://vercel.com)
+
+   - Import your `burnbrake` repo as a Next.js project named `burnbrake`.
+
+   - Root Directory: `frontend`
+
+   - Add environment variable: NEXT_PUBLIC_API_URL = https://burnbrake-api.onrender.com
+
+
+
+6. Devpost & YouTube
+
+   - Register solo on the Zyrelyx Global AI Hackathon Devpost page (verify your
+
+     student profile/email since the hackathon is student-only).
+
+   - Record a 2 to 4 minute screen walkthrough and upload to YouTube as UNLISTED.
+
+
+
+--------------------------------------------------------------------------------
+
+PART 3: COMPLETE FOLDER STRUCTURE & STRICT AGENT OWNERSHIP
+
+--------------------------------------------------------------------------------
+
+Local Root Folder: C:\Users\pavan\Desktop\burnbrake
+
+To prevent merge conflicts or broken files, Antigravity and Arena work in two
+
+completely separate folders and NEVER touch each other's files.
+
+
+
+burnbrake/
+
+│
+
+├── backend/                        <-- 100% OWNED BY ANTIGRAVITY (Python)
+
+│   ├── requirements.txt
+
+│   ├── .env.example
+
+│   ├── schema.sql                  <-- SQL tables for Neon
+
+│   ├── database.py                 <-- All Postgres read/write functions
+
+│   ├── embeddings.py               <-- gemini-embedding-001 (768 dimensions)
+
+│   ├── proxy.py                    <-- Middleman route + circuit breaker + downgrade
+
+│   ├── graph.py                    <-- 3-step LangGraph checker workflow
+
+│   ├── victim_agent.py             <-- Simulated ResearchBot & SummaryBot
+
+│   ├── main.py                     <-- FastAPI server + all REST routes + CORS
+
+│   └── agents/
+
+│       ├── __init__.py
+
+│       ├── schemas.py              <-- Exact Pydantic data shapes
+
+│       ├── redundancy_detector.py  <-- Step 1: Repeated calls + prompt bloat
+
+│       ├── model_router.py         <-- Step 2: Batched difficulty scorer (1-10)
+
+│       └── report_generator.py     <-- Step 3: Markdown Cost Autopsy Report
+
+│
+
+├── frontend/                       <-- 100% OWNED BY ARENA (Next.js / TypeScript)
+
+│   ├── package.json
+
+│   ├── .env.local.example
+
+│   ├── lib/
+
+│   │   └── api.ts                  <-- All fetch() calls to Render backend
+
+│   ├── components/
+
+│   │   ├── Navbar.tsx              <-- Top nav + Render cold-start status pill
+
+│   │   ├── SpendTicker.tsx         <-- Live dollar & call counters
+
+│   │   ├── CallLogTable.tsx        <-- Live table of intercepted AI calls
+
+│   │   ├── CustomPromptBox.tsx     <-- Interactive judge prompt tester
+
+│   │   ├── AgentGraph.tsx          <-- Visual relationship map (red/orange nodes)
+
+│   │   └── WasteChart.tsx          <-- Breakdown chart of wasted spend
+
+│   └── app/
+
+│       ├── layout.tsx              <-- Dark theme + Navbar + Demo disclaimer
+
+│       ├── page.tsx                <-- Page 1: Live Monitor + Custom Tester
+
+│       ├── audit/
+
+│       │   └── page.tsx            <-- Page 2: Run Audit + Visual Map + Flags
+
+│       └── report/
+
+│           └── page.tsx            <-- Page 3: Autopsy Report + "Apply Fixes"
+
+│
+
+├── README.md                       <-- Created at the end (includes credits & API)
+
+└── .gitignore                      <-- Ignores .env, .env.local, node_modules, venv
+
+
+
+--------------------------------------------------------------------------------
+
+PART 4: DATABASE SETUP SCRIPT (RUN ONCE IN NEON SQL EDITOR)
+
+--------------------------------------------------------------------------------
+
+CREATE EXTENSION IF NOT EXISTS vector;
+
+
+
+CREATE TABLE IF NOT EXISTS llm_calls (
+
+  id SERIAL PRIMARY KEY,
+
+  agent_id VARCHAR NOT NULL,
+
+  task_id VARCHAR,
+
+  prompt TEXT NOT NULL,
+
+  response TEXT,
+
+  model VARCHAR NOT NULL,
+
+  tokens_in INTEGER DEFAULT 0,
+
+  tokens_out INTEGER DEFAULT 0,
+
+  cost_usd FLOAT DEFAULT 0.0,
+
+  latency_ms INTEGER DEFAULT 0,
+
+  embedding vector(768),
+
+  timestamp TIMESTAMPTZ DEFAULT NOW()
+
+);
+
+
+
+CREATE INDEX IF NOT EXISTS llm_calls_embedding_idx
+
+  ON llm_calls USING hnsw (embedding vector_cosine_ops);
+
+
+
+CREATE TABLE IF NOT EXISTS agent_policies (
+
+  agent_id VARCHAR PRIMARY KEY,
+
+  circuit_open BOOLEAN DEFAULT FALSE,
+
+  auto_downgrade BOOLEAN DEFAULT FALSE,
+
+  updated_at TIMESTAMPTZ DEFAULT NOW()
+
+);
+
+
+
+CREATE TABLE IF NOT EXISTS reports (
+
+  id SERIAL PRIMARY KEY,
+
+  agent_id VARCHAR NOT NULL,
+
+  markdown TEXT NOT NULL,
+
+  total_waste_usd FLOAT DEFAULT 0.0,
+
+  total_overspend_usd FLOAT DEFAULT 0.0,
+
+  grand_total_usd FLOAT DEFAULT 0.0,
+
+  created_at TIMESTAMPTZ DEFAULT NOW()
+
+);
+
+
+
+--------------------------------------------------------------------------------
+
+PART 5: LOCKED SHARED API CONTRACT (CONNECTS BACKEND & FRONTEND)
+
+--------------------------------------------------------------------------------
+
+Both Antigravity and Arena MUST follow these exact URLs and JSON shapes:
+
+
+
+1. GET /
+
+   Response: {"status": "online", "service": "BurnBrake"}
+
+
+
+2. GET /api/metrics
+
+   Response: {
+
+     "total_spend_usd": float,
+
+     "total_calls": int,
+
+     "blocked_calls": int,
+
+     "by_agent": [
+
+       {"agent_id": str, "spend_usd": float, "calls": int}
+
+     ]
+
+   }
+
+
+
+3. GET /api/calls?limit=30
+
+   Response: [
+
+     {
+
+       "id": int,
+
+       "agent_id": str,
+
+       "task_id": str,
+
+       "prompt": str,
+
+       "model": str,
+
+       "tokens_in": int,
+
+       "tokens_out": int,
+
+       "cost_usd": float,
+
+       "latency_ms": int,
+
+       "timestamp": str
+
+     }
+
+   ]
+
+
+
+4. POST /proxy/v1/chat/completions
+
+   Headers: X-Agent-ID (optional, default "default-agent"), X-Task-ID (optional)
+
+   Request Body: {"model": str, "messages": [{"role": "user", "content": str}]}
+
+   Response (200): {
+
+     "id": str,
+
+     "choices": [{"message": {"role": "assistant", "content": str}}],
+
+     "usage": {"prompt_tokens": int, "completion_tokens": int}
+
+   }
+
+   Response (429 if circuit breaker open): {
+
+     "error": "BurnBrake Circuit Breaker: Runaway loop halted for this agent."
+
+   }
+
+
+
+5. POST /api/demo/trigger
+
+   Triggers `victim_agent.py` in a background task.
+
+   Response: {"status": "started"}
+
+
+
+6. POST /api/audit
+
+   Request Body: {"agent_id": str, "lookback_hours": int}
+
+   Response: {
+
+     "redundancy_output": {
+
+       "flags": [
+
+         {
+
+           "call_id_1": int,
+
+           "call_id_2": int,
+
+           "similarity_score": float,
+
+           "wasted_usd": float,
+
+           "root_cause": str,
+
+           "recommendation": str
+
+         }
+
+       ],
+
+       "total_waste_usd": float
+
+     },
+
+     "router_output": {
+
+       "flags": [
+
+         {
+
+           "call_id": int,
+
+           "prompt_preview": str,
+
+           "complexity_score": int,
+
+           "model_used": str,
+
+           "cost_actual_usd": float,
+
+           "cost_mini_usd": float,
+
+           "overspend_usd": float,
+
+           "recommendation": str
+
+         }
+
+       ],
+
+       "total_overspend_usd": float
+
+     },
+
+     "report_output": {
+
+       "markdown": str,
+
+       "total_waste_usd": float,
+
+       "total_overspend_usd": float,
+
+       "grand_total_usd": float
+
+     }
+
+   }
+
+
+
+7. GET /api/report/{agent_id}
+
+   Response: {
+
+     "id": int,
+
+     "agent_id": str,
+
+     "markdown": str,
+
+     "total_waste_usd": float,
+
+     "total_overspend_usd": float,
+
+     "grand_total_usd": float,
+
+     "created_at": str
+
+   }
+
+
+
+8. POST /api/policies/{agent_id}/apply
+
+   Sets `auto_downgrade = TRUE` and `circuit_open = FALSE` in `agent_policies`.
+
+   Response: {"status": "applied", "agent_id": str}
+
+
+
+--------------------------------------------------------------------------------
+
+PART 6: READY-TO-PASTE PROMPT FOR ANTIGRAVITY (BACKEND AGENT)
+
+--------------------------------------------------------------------------------
+
+Copy everything between the START and END markers and paste into Antigravity:
+
+
+
+=== START ANTIGRAVITY PROMPT ===
+
+You are building the Python backend for **BurnBrake** ("The AI Spend Circuit Breaker") inside the `backend/` folder ONLY. Never create or modify files in `frontend/`.
+
+
+
+### Stack
+
+- Python 3.11+, FastAPI, Uvicorn, LiteLLM, LangGraph, Pydantic, `psycopg2-binary`, `pgvector`, `google-genai`, `httpx`, `python-dotenv`.
+
+- Database: Neon PostgreSQL with `pgvector` (`DATABASE_URL` env var).
+
+- AI Provider: Google Gemini API (`GEMINI_API_KEY` env var) — use `gemini/gemini-3.5-flash-lite` for text inference and `gemini-embedding-001` with `output_dimensionality=768` for embeddings.
+
+
+
+### Exact Files to Build (in this order)
+
+1. `backend/requirements.txt` & `backend/.env.example`
+
+2. `backend/schema.sql` (Tables: `llm_calls` with `embedding vector(768)` + HNSW index, `agent_policies`, `reports`).
+
+3. `backend/database.py` — Connection helper + functions: `init_db()`, `insert_call()`, `get_metrics()`, `get_all_calls(limit)`, `get_redundant_pairs(agent_id, lookback_hours)`, `get_calls_for_agent(agent_id, lookback_hours)`, `get_policy(agent_id)`, `apply_fix_policy(agent_id)`, `trip_circuit_policy(agent_id)`, `save_report(...)`, `get_latest_report(agent_id)`.
+
+4. `backend/embeddings.py` — `get_embedding(text) -> list[float]` returning 768 floats via `google-genai` (`client.models.embed_content(model="gemini-embedding-001", contents=text, config={"output_dimensionality": 768})`) with `[0.0]*768` fallback on error.
+
+5. `backend/agents/schemas.py` — Pydantic models: `RedundancyFlag`, `RedundancyOutput`, `ModelRouterFlag`, `ModelRouterOutput`, `ReportOutput`, `BurnBrakeState`.
+
+6. `backend/agents/redundancy_detector.py` — Finds duplicate calls where `1 - (a.embedding <=> b.embedding) > 0.92` within `lookback_hours`. CRITICAL: Only count each duplicate call `b.cost_usd` ONCE (`WHERE a.id < b.id` and deduplicate `b.id`) so waste is never double-counted. Also flag severe prompt bloat where `tokens_in > 2000` and `tokens_in > tokens_out * 15`. Wrap in `try/except`.
+
+7. `backend/agents/model_router.py` — Fetches calls for `agent_id` using expensive models (anything without `"mini"` or `"flash"` or `"lite"` in the name). CRITICAL: Batch all prompts into ONE single `gemini-3.5-flash-lite` call asking for a JSON array of `{"call_id": int, "complexity": int}` (1–10) so we stay well within Gemini free-tier RPM limits. Flag any call with `complexity < 4` and compute `overspend_usd` vs cheap tier (`$0.15/1M` in, `$0.60/1M` out). Wrap in `try/except`.
+
+8. `backend/agents/report_generator.py` — Uses `gemini-3.5-flash-lite` to generate a clear, CFO-friendly Markdown **BurnBrake Cost Autopsy Report** summarizing Executive Summary, Repeated Loop Waste, Overprovisioned Model Waste, Compounding History Risk, and Actionable Fixes. Saves the report into the `reports` table via `save_report()`. Wrap in `try/except`.
+
+9. `backend/graph.py` — Compiles the LangGraph `StateGraph` connecting `redundancy_detector -> model_router -> report_generator` with conditional error routing to `error_handler`.
+
+10. `backend/proxy.py` — Implements `/proxy/v1/chat/completions`:
+
+    - Reads `X-Agent-ID` (default `"default-agent"`) and `X-Task-ID`.
+
+    - Checks `get_policy(agent_id)`: if `circuit_open` is True, return HTTP 429 (`{"error": "BurnBrake Circuit Breaker: Runaway loop halted for this agent."}`).
+
+    - If `auto_downgrade` is True, rewrite requested model to `"gemini-3.5-flash-lite"` (simulated cheap tier).
+
+    - Calculates simulated enterprise cost (`$2.50/1M` input tokens, `$10.00/1M` output tokens for expensive models like `gpt-4o`; `$0.15/1M` in, `$0.60/1M` out for cheap models) while calling `gemini/gemini-3.5-flash-lite` under the hood via LiteLLM.
+
+    - Returns OpenAI-formatted JSON immediately, and uses FastAPI `BackgroundTasks` to embed the prompt and insert the row into `llm_calls` (and if >= 3 identical calls occur within 5 minutes, calls `trip_circuit_policy(agent_id)`).
+
+11. `backend/victim_agent.py` — Async function `run_victim_simulation()` that sends HTTP POST requests to `http://localhost:8000/proxy/v1/chat/completions` (so it goes through the real proxy!) simulating:
+
+    - `research-bot`: asks `"What are the primary root causes of enterprise AI agent budget overruns in 2026?"` 5 times using `model="gpt-4o"`.
+
+    - `summary-bot`: sends 5 trivial prompts (`"What is 2+2?"`, `"Is Paris in France? Yes or no."`, etc.) using `model="gpt-4o"`.
+
+12. `backend/main.py` — FastAPI app titled `"BurnBrake API"` with CORS (`allow_origins=["*"]`), startup `init_db()`, and exact endpoints:
+
+    - `GET /` -> `{"status": "online", "service": "BurnBrake"}`
+
+    - `GET /api/metrics`
+
+    - `GET /api/calls?limit=30`
+
+    - `POST /proxy/v1/chat/completions`
+
+    - `POST /api/demo/trigger` (runs `run_victim_simulation` in `BackgroundTasks`, returns `{"status": "started"}`)
+
+    - `POST /api/audit` (body `{"agent_id": str, "lookback_hours": int}`)
+
+    - `GET /api/report/{agent_id}`
+
+    - `POST /api/policies/{agent_id}/apply`
+
+
+
+Verify all imports work cleanly and handle empty database states gracefully (never crash if 0 rows exist).
+
+=== END ANTIGRAVITY PROMPT ===
+
+
+
+--------------------------------------------------------------------------------
+
+PART 7: READY-TO-PASTE PROMPT FOR ARENA (FRONTEND AGENT)
+
+--------------------------------------------------------------------------------
+
+Copy everything between the START and END markers and paste into Arena:
+
+
+
+=== START ARENA PROMPT ===
+
+You are building the Next.js frontend for **BurnBrake** ("The AI Spend Circuit Breaker") inside the `frontend/` folder ONLY. Never create or modify files in `backend/`.
+
+
+
+### Stack
+
+- Next.js 14 (App Router), TypeScript, Tailwind CSS, `@xyflow/react` (React Flow), `recharts`, `react-markdown`, `lucide-react`.
+
+- Backend Base URL: `process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000"`.
+
+- Aesthetic: Crisp dark-mode infrastructure dashboard (`bg-slate-950`, `border-slate-800`, emerald accents for savings, rose/red for circuit-breaker/loops, amber/orange for oversized models).
+
+
+
+### Exact Files to Build
+
+1. `frontend/package.json` & `frontend/.env.local.example`
+
+2. `frontend/lib/api.ts` — Typed fetch wrapper functions for all backend endpoints:
+
+   - `checkHealth()` -> `GET /`
+
+   - `getMetrics()` -> `GET /api/metrics`
+
+   - `getCalls(limit = 30)` -> `GET /api/calls?limit=${limit}`
+
+   - `triggerDemo()` -> `POST /api/demo/trigger`
+
+   - `sendProxyPrompt(agentId: string, model: string, prompt: string)` -> `POST /proxy/v1/chat/completions` with header `X-Agent-ID: agentId`
+
+   - `runAudit(agentId: string, lookbackHours = 24)` -> `POST /api/audit`
+
+   - `getLatestReport(agentId: string)` -> `GET /api/report/${agentId}`
+
+   - `applyFixes(agentId: string)` -> `POST /api/policies/${agentId}/apply`
+
+3. `frontend/components/Navbar.tsx` — Top navigation branded **BurnBrake** (*"The AI Spend Circuit Breaker"*) with links to `/` (Live Monitor), `/audit` (Run Audit), and `/report` (Autopsy Report), plus a live status badge that pings `GET /` on mount (`"Proxy Online"` in green, or `"Waking Render Server..."` in amber while cold-starting).
+
+4. `frontend/app/layout.tsx` — Includes `Navbar` and a clean top disclosure banner: *"Simulated Environment: All cost & waste metrics shown are computed live from BurnBrake proxy telemetry."*
+
+5. `frontend/components/SpendTicker.tsx` — 3 metric cards (`Total Simulated Spend`, `Intercepted Calls`, `Monitored Agents`) updating every 3 seconds.
+
+6. `frontend/components/CallLogTable.tsx` — Live table showing `Time`, `Agent ID`, `Model`, `Prompt`, `Tokens (In/Out)`, and `Cost ($)`.
+
+7. `frontend/components/CustomPromptBox.tsx` — Interactive card where a user/judge can type any prompt, choose `gpt-4o` or `gpt-4o-mini`, and click **"Send Through Proxy"** to test live interception (also displays a red alert banner if the proxy returns HTTP 429 Circuit Breaker Tripped!).
+
+8. `frontend/app/page.tsx` (Page 1: Live Monitor) — Combines `SpendTicker`, a prominent **"Simulate Wasteful Agents"** button (`triggerDemo()`), `CustomPromptBox`, a Recharts bar chart of spend by agent, and `CallLogTable`.
+
+9. `frontend/components/AgentGraph.tsx` — React Flow diagram showing `Client App -> BurnBrake Proxy -> Selected Agent`. Highlights the agent node in Red if loop waste > 0 or Orange if model overspend > 0.
+
+10. `frontend/components/WasteChart.tsx` — Recharts donut/bar chart comparing `Redundant Loop Waste ($)` vs `Model Overprovisioning Waste ($)`.
+
+11. `frontend/app/audit/page.tsx` (Page 2: Audit Lab) — Selector pills for `research-bot` and `summary-bot`, a large **"Run Cost Audit"** button with a 3-step progress indicator, `AgentGraph`, `WasteChart`, detailed cards for every flagged call, and a **"View Full Autopsy Report ->"** link.
+
+12. `frontend/app/report/page.tsx` (Page 3: Autopsy Report) — Agent tabs (`research-bot` / `summary-bot`), fetches `getLatestReport()`, displays total recoverable waste, renders the Markdown report cleanly via `react-markdown`, and features a prominent emerald **"Apply Recommended Fixes"** button (`applyFixes()`) that switches to `"Protection Active: Circuit Breaker + Auto-Downgrade Enabled"` once clicked.
+
+
+
+Handle empty states and loading states gracefully so the UI never crashes if the database starts empty or the backend takes 30 seconds to wake up on Render.
+
+=== END ARENA PROMPT ===
+
+
+
+--------------------------------------------------------------------------------
+
+PART 8: 2-MINUTE DEMO VIDEO SCRIPT (RECORD AFTER DEPLOYING)
+
+--------------------------------------------------------------------------------
+
+1. [0:00–0:15] Disclosure & Setup:
+
+   "What you're about to see is BurnBrake running live against a simulated
+
+   multi-agent environment built to replicate documented enterprise cost failures.
+
+   Every dollar and similarity score is computed live."
+
+2. [0:15–0:45] Live Monitor (`/`):
+
+   Click "Simulate Wasteful Agents". Watch ResearchBot and SummaryBot calls stream
+
+   into the table and watch the Simulated Spend ticker climb in real time.
+
+3. [0:45–1:25] Run Audit (`/audit`):
+
+   Switch to Audit Lab, select `research-bot`, click "Run Cost Audit". Show the
+
+   visual node turning red, the >92% cosine similarity loop flags, and then run
+
+   it on `summary-bot` to show oversized `gpt-4o` calls flagged for trivial tasks.
+
+4. [1:25–2:00] Autopsy Report & Active Fix (`/report`):
+
+   Open the BurnBrake Cost Autopsy Report, show the executive summary and
+
+   recoverable waste, and click **"Apply Recommended Fixes"** to activate live
+
+   circuit-breaker and auto-downgrade protection. Close with: "Existing tools are
+
+   the X-ray. BurnBrake is the surgeon."
+
+================================================================================
