@@ -1,14 +1,17 @@
+import asyncio
 import os
+from datetime import datetime, timezone
 
 os.environ.setdefault("LITELLM_LOCAL_MODEL_COST_MAP", "True")
 
 from contextlib import asynccontextmanager
-from typing import Literal, Optional
+from typing import Optional
 
 import litellm
 from dotenv import load_dotenv
-from fastapi import BackgroundTasks, Body, Depends, FastAPI, Header, HTTPException, Query
+from fastapi import Body, Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 litellm.drop_params = True
@@ -21,11 +24,14 @@ from database import (
     get_analytics,
     get_latest_report,
     get_metrics,
+    get_workbench_mode,
     init_db,
     reset_demo_data,
     reset_policy,
+    set_workbench_mode,
     upsert_policy,
 )
+from events import broker
 from graph import audit_graph
 from proxy import router as proxy_router
 from victim_agent import run_victim_simulation
@@ -35,6 +41,7 @@ load_dotenv()
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    broker.set_loop(asyncio.get_running_loop())
     init_db()
     yield
 
@@ -73,7 +80,11 @@ class AuditRequest(BaseModel):
 
 
 class DemoTriggerRequest(BaseModel):
-    speed: Literal["1x", "120x", "Instant"] = "Instant"
+    speed: str = "Instant"
+
+
+class WorkbenchModeRequest(BaseModel):
+    enabled: bool
 
 
 class PolicyUpdateRequest(BaseModel):
@@ -88,6 +99,67 @@ class PolicyUpdateRequest(BaseModel):
 @app.get("/")
 def health_check():
     return {"status": "online", "service": "BurnBrake"}
+
+
+@app.get("/api/stream")
+async def api_stream(request: Request):
+    """Server-Sent Events stream for real-time telemetry, blocks, and mode changes."""
+    queue = broker.subscribe()
+
+    async def event_generator():
+        try:
+            yield ": connected\n\n"
+            while True:
+                if await request.is_disconnected():
+                    break
+                try:
+                    data = await asyncio.wait_for(queue.get(), timeout=15.0)
+                    yield f"data: {data}\n\n"
+                except asyncio.TimeoutError:
+                    yield ": keepalive\n\n"
+        finally:
+            broker.unsubscribe(queue)
+
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+
+@app.get("/api/workbench/mode")
+def api_get_workbench_mode():
+    return {"enabled": get_workbench_mode()}
+
+
+@app.post("/api/workbench/mode", dependencies=[Depends(require_operator_key)])
+def api_set_workbench_mode(body: WorkbenchModeRequest):
+    enabled = set_workbench_mode(body.enabled)
+    broker.publish(
+        {
+            "type": "mode_changed",
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "agent_id": "workbench",
+            "requested_model": "",
+            "served_model": "",
+            "actual_cost_usd": 0.0,
+            "unprotected_cost_usd": 0.0,
+            "saved_usd": 0.0,
+            "status": "mode_changed",
+            "reason": "Guardrails ON (Protected)" if enabled else "Guardrails OFF (Unprotected Bleed)",
+            "log_line": (
+                "MODE — Workbench Guardrails: ON (Protected)"
+                if enabled
+                else "MODE — Workbench Guardrails: OFF (Raw Unprotected Bleed)"
+            ),
+            "workbench_enabled": enabled,
+        }
+    )
+    return {"enabled": enabled}
 
 
 @app.get("/api/metrics")
@@ -112,15 +184,32 @@ def api_analytics():
 
 @app.post("/api/demo/trigger", dependencies=[Depends(require_operator_key)])
 async def api_demo_trigger(
+    speed: Optional[str] = Query(default=None),
     body: Optional[DemoTriggerRequest] = Body(default=None),
 ):
-    speed = body.speed if body else "Instant"
-    return await run_victim_simulation(speed=speed)
+    chosen_speed = speed or (body.speed if body else "Instant")
+    return await run_victim_simulation(speed=chosen_speed)
 
 
 @app.post("/api/demo/reset", dependencies=[Depends(require_operator_key)])
 def api_demo_reset():
     reset_demo_data()
+    broker.publish(
+        {
+            "type": "reset",
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "agent_id": "system",
+            "requested_model": "",
+            "served_model": "",
+            "actual_cost_usd": 0.0,
+            "unprotected_cost_usd": 0.0,
+            "saved_usd": 0.0,
+            "status": "reset",
+            "reason": "Demo telemetry cleared",
+            "log_line": "RESET — Cleared demo telemetry and reports",
+            "workbench_enabled": get_workbench_mode(),
+        }
+    )
     return {"status": "reset"}
 
 
@@ -174,16 +263,64 @@ def api_put_policy(agent_id: str, body: PolicyUpdateRequest):
         circuit_tripped=body.circuit_tripped,
         auto_downgrade=body.auto_downgrade,
     )
+    broker.publish(
+        {
+            "type": "mode_changed",
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "agent_id": agent_id,
+            "requested_model": "",
+            "served_model": "",
+            "actual_cost_usd": 0.0,
+            "unprotected_cost_usd": 0.0,
+            "saved_usd": 0.0,
+            "status": "mode_changed",
+            "reason": "Policy updated",
+            "log_line": f"POLICY — Updated {agent_id} (budget=${body.budget_limit_usd:.2f}, rpm={body.rate_limit_rpm}, downgrade={body.auto_downgrade})",
+            "workbench_enabled": get_workbench_mode(),
+        }
+    )
     return {"status": "updated", **updated}
 
 
 @app.post("/api/policies/{agent_id}/apply", dependencies=[Depends(require_operator_key)])
 def api_apply_policy(agent_id: str):
     apply_fix_policy(agent_id)
+    broker.publish(
+        {
+            "type": "mode_changed",
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "agent_id": agent_id,
+            "requested_model": "",
+            "served_model": "",
+            "actual_cost_usd": 0.0,
+            "unprotected_cost_usd": 0.0,
+            "saved_usd": 0.0,
+            "status": "mode_changed",
+            "reason": "Auto-downgrade enabled & breaker reset",
+            "log_line": f"POLICY — Applied fix policy to {agent_id} (auto_downgrade=ON)",
+            "workbench_enabled": get_workbench_mode(),
+        }
+    )
     return {"status": "applied", "agent_id": agent_id}
 
 
 @app.post("/api/policies/{agent_id}/reset", dependencies=[Depends(require_operator_key)])
 def api_reset_policy(agent_id: str):
     reset_policy(agent_id)
+    broker.publish(
+        {
+            "type": "mode_changed",
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "agent_id": agent_id,
+            "requested_model": "",
+            "served_model": "",
+            "actual_cost_usd": 0.0,
+            "unprotected_cost_usd": 0.0,
+            "saved_usd": 0.0,
+            "status": "mode_changed",
+            "reason": "Policy reset",
+            "log_line": f"POLICY — Reset {agent_id} policies to default",
+            "workbench_enabled": get_workbench_mode(),
+        }
+    )
     return {"status": "reset", "agent_id": agent_id}

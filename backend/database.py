@@ -10,6 +10,33 @@ from psycopg2.extras import RealDictCursor
 load_dotenv()
 
 SCHEMA_PATH = Path(__file__).resolve().parent / "schema.sql"
+_workbench_enabled: bool = False
+
+
+def get_workbench_mode() -> bool:
+    """Return whether Workbench Guardrails are currently ON (True) or OFF (False)."""
+    return _workbench_enabled
+
+
+def set_workbench_mode(enabled: bool) -> bool:
+    """Toggle Workbench Guardrails mode in memory and persist to Postgres when available."""
+    global _workbench_enabled
+    _workbench_enabled = bool(enabled)
+    try:
+        with get_connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    INSERT INTO workbench_settings (id, guardrails_enabled, updated_at)
+                    VALUES (1, %s, NOW())
+                    ON CONFLICT (id)
+                    DO UPDATE SET guardrails_enabled = EXCLUDED.guardrails_enabled, updated_at = NOW();
+                    """,
+                    (_workbench_enabled,),
+                )
+    except Exception:
+        pass
+    return _workbench_enabled
 
 
 def _get_database_url() -> str:
@@ -46,10 +73,16 @@ def _format_vector(embedding: Optional[list[float]]) -> Optional[str]:
 
 def init_db() -> None:
     """Initialize pgvector extension, tables, and HNSW index idempotently."""
+    global _workbench_enabled
     schema_sql = SCHEMA_PATH.read_text(encoding="utf-8")
     with get_connection() as conn:
         with conn.cursor() as cur:
             cur.execute(schema_sql)
+            # Default to False (unprotected bleed) on fresh start
+            cur.execute(
+                "UPDATE workbench_settings SET guardrails_enabled = FALSE, updated_at = NOW() WHERE id = 1;"
+            )
+    _workbench_enabled = False
 
 
 def insert_call(call_data: dict[str, Any]) -> int:
@@ -59,13 +92,13 @@ def insert_call(call_data: dict[str, Any]) -> int:
         INSERT INTO llm_calls (
             run_id, agent_id, task_id, prompt, response,
             model, requested_model, served_model, pricing_simulated,
-            tokens_in, tokens_out, cost_usd, saved_usd, is_blocked,
+            tokens_in, tokens_out, cost_usd, unprotected_cost_usd, saved_usd, is_blocked,
             latency_ms, embedding, timestamp
         )
         VALUES (
             %s, %s, %s, %s, %s,
             %s, %s, %s, %s,
-            %s, %s, %s, %s, %s,
+            %s, %s, %s, %s, %s, %s,
             %s, %s::vector, COALESCE(%s::timestamptz, NOW())
         )
         RETURNING id;
@@ -73,6 +106,11 @@ def insert_call(call_data: dict[str, Any]) -> int:
     model = call_data["model"]
     requested_model = call_data.get("requested_model") or model
     served_model = call_data.get("served_model") or model
+    cost_usd = float(call_data.get("cost_usd", 0.0))
+    saved_usd = float(call_data.get("saved_usd", 0.0))
+    unprotected_cost_usd = float(
+        call_data.get("unprotected_cost_usd", cost_usd + saved_usd)
+    )
     params = (
         call_data.get("run_id") or "live",
         call_data["agent_id"],
@@ -85,8 +123,9 @@ def insert_call(call_data: dict[str, Any]) -> int:
         bool(call_data.get("pricing_simulated", True)),
         int(call_data.get("tokens_in", 0)),
         int(call_data.get("tokens_out", 0)),
-        float(call_data.get("cost_usd", 0.0)),
-        float(call_data.get("saved_usd", 0.0)),
+        cost_usd,
+        unprotected_cost_usd,
+        saved_usd,
         bool(call_data.get("is_blocked", False)),
         int(call_data.get("latency_ms", 0)),
         vector_literal,
@@ -111,6 +150,7 @@ def get_analytics() -> dict[str, Any]:
                     COALESCE(tokens_in, 0)::int AS tokens_in,
                     COALESCE(tokens_out, 0)::int AS tokens_out,
                     COALESCE(cost_usd, 0.0)::float AS cost_usd,
+                    COALESCE(unprotected_cost_usd, cost_usd + COALESCE(saved_usd, 0.0), 0.0)::float AS unprotected_cost_usd,
                     COALESCE(saved_usd, 0.0)::float AS saved_usd,
                     COALESCE(is_blocked, FALSE) AS is_blocked,
                     COALESCE(latency_ms, 0)::int AS latency_ms,
@@ -130,6 +170,7 @@ def get_analytics() -> dict[str, Any]:
                 """
                 SELECT
                     COALESCE(SUM(cost_usd), 0.0)::float AS total_spend_usd,
+                    COALESCE(SUM(COALESCE(unprotected_cost_usd, cost_usd + COALESCE(saved_usd, 0.0))), 0.0)::float AS total_unprotected_usd,
                     COALESCE(SUM(saved_usd), 0.0)::float AS total_saved_usd,
                     COALESCE(SUM(tokens_in + tokens_out), 0)::int AS total_tokens,
                     COUNT(DISTINCT agent_id)::int AS active_agents
@@ -138,6 +179,7 @@ def get_analytics() -> dict[str, Any]:
             )
             global_totals = cur.fetchone() or {
                 "total_spend_usd": 0.0,
+                "total_unprotected_usd": 0.0,
                 "total_saved_usd": 0.0,
                 "total_tokens": 0,
                 "active_agents": 0,
@@ -155,18 +197,21 @@ def get_analytics() -> dict[str, Any]:
 
     cum_spend = 0.0
     cum_saved = 0.0
+    cum_unprotected = 0.0
     timeseries: list[dict[str, Any]] = []
     model_agg: dict[str, dict[str, Any]] = {}
 
     for r in rows:
         cost = float(r["cost_usd"] or 0.0)
         saved = float(r["saved_usd"] or 0.0)
+        unprotected = float(r["unprotected_cost_usd"] or (cost + saved))
         blocked = bool(r["is_blocked"])
         tokens = int(r["tokens_in"] or 0) + int(r["tokens_out"] or 0)
         model_name = str(r["model"])
 
         cum_spend += cost
         cum_saved += saved
+        cum_unprotected += unprotected
 
         label = r["timestamp"].strftime("%H:%M:%S") if r["timestamp"] else "00:00:00"
         timeseries.append(
@@ -174,7 +219,9 @@ def get_analytics() -> dict[str, Any]:
                 "label": label,
                 "cumulative_spend_usd": round(cum_spend, 6),
                 "cumulative_saved_usd": round(cum_saved, 6),
+                "cumulative_unprotected_usd": round(cum_unprotected, 6),
                 "call_cost_usd": round(cost, 6),
+                "unprotected_cost_usd": round(unprotected, 6),
                 "is_blocked": blocked,
             }
         )
@@ -204,6 +251,7 @@ def get_analytics() -> dict[str, Any]:
     )
 
     total_spend_all = float(global_totals["total_spend_usd"] or 0.0)
+    total_unprotected_all = float(global_totals["total_unprotected_usd"] or 0.0)
     total_saved_all = float(global_totals["total_saved_usd"] or 0.0)
     total_combined = total_spend_all + total_saved_all
     savings_rate = round((total_saved_all / total_combined) * 100.0, 2) if total_combined > 0 else 0.0
@@ -225,6 +273,9 @@ def get_analytics() -> dict[str, Any]:
         "timeseries": timeseries,
         "by_model": by_model,
         "summary": {
+            "total_spend_usd": round(total_spend_all, 6),
+            "total_unprotected_usd": round(total_unprotected_all, 6),
+            "total_saved_usd": round(total_saved_all, 6),
             "avg_latency_ms": avg_latency,
             "gateway_overhead_ms": gateway_overhead_ms,
             "total_tokens": int(global_totals["total_tokens"] or 0),
@@ -311,6 +362,7 @@ def get_all_calls(limit: int = 30) -> list[dict[str, Any]]:
                     tokens_in,
                     tokens_out,
                     cost_usd,
+                    COALESCE(unprotected_cost_usd, cost_usd + COALESCE(saved_usd, 0.0), 0.0)::float AS unprotected_cost_usd,
                     COALESCE(saved_usd, 0.0)::float AS saved_usd,
                     COALESCE(is_blocked, FALSE) AS is_blocked,
                     latency_ms,
@@ -337,6 +389,7 @@ def get_all_calls(limit: int = 30) -> list[dict[str, Any]]:
             "tokens_in": int(r["tokens_in"] or 0),
             "tokens_out": int(r["tokens_out"] or 0),
             "cost_usd": float(r["cost_usd"] or 0.0),
+            "unprotected_cost_usd": float(r["unprotected_cost_usd"] or 0.0),
             "saved_usd": float(r["saved_usd"] or 0.0),
             "is_blocked": bool(r["is_blocked"]),
             "latency_ms": int(r["latency_ms"] or 0),

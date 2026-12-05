@@ -1,6 +1,7 @@
 import threading
 import time
 import uuid
+from datetime import datetime, timezone
 from typing import Any, Awaitable, Callable, Optional
 
 import litellm
@@ -15,11 +16,13 @@ from database import (
     count_recent_similar_calls,
     get_agent_spend,
     get_policy,
+    get_workbench_mode,
     increment_blocked_calls,
     insert_call,
     trip_circuit_policy,
 )
 from embeddings import get_embedding
+from events import broker
 
 router = APIRouter()
 
@@ -108,6 +111,7 @@ def _log_blocked_call(
     task_id: str,
     prompt_text: str,
     requested_model: str,
+    unprotected_cost_usd: float,
     saved_usd: float,
     latency_ms: int,
     timestamp: Optional[str],
@@ -129,6 +133,7 @@ def _log_blocked_call(
                 "tokens_in": 0,
                 "tokens_out": 0,
                 "cost_usd": 0.0,
+                "unprotected_cost_usd": round(unprotected_cost_usd, 8),
                 "saved_usd": round(saved_usd, 8),
                 "is_blocked": True,
                 "latency_ms": latency_ms,
@@ -152,6 +157,7 @@ def _log_and_check_circuit(
     tokens_in: int,
     tokens_out: int,
     cost_usd: float,
+    unprotected_cost_usd: float,
     saved_usd: float,
     latency_ms: int,
     breaker_enabled: bool,
@@ -175,6 +181,7 @@ def _log_and_check_circuit(
                 "tokens_in": tokens_in,
                 "tokens_out": tokens_out,
                 "cost_usd": cost_usd,
+                "unprotected_cost_usd": unprotected_cost_usd,
                 "saved_usd": saved_usd,
                 "is_blocked": False,
                 "latency_ms": latency_ms,
@@ -235,73 +242,78 @@ async def evaluate_policy_and_dispatch(
     """
     prompt_text = _extract_prompt_text(body.messages)
     est_tokens_in = max(10, len(prompt_text.split()))
-    est_avoided_cost = max(0.0001, compute_simulated_cost(body.model, est_tokens_in, 40))
+    est_avoided_cost = max(0.0001, compute_simulated_cost("gpt-4o", est_tokens_in, 40))
     blocked_latency = 14
+    event_ts = timestamp or datetime.now(timezone.utc).isoformat()
+    guardrails_on = get_workbench_mode()
+
+    def _emit_block(reason: str, error_msg: str) -> tuple[int, dict[str, Any], dict[str, Any]]:
+        if background_tasks is not None:
+            background_tasks.add_task(
+                _log_blocked_call,
+                run_id, agent_id, task_id, prompt_text, body.model,
+                est_avoided_cost, est_avoided_cost, blocked_latency, timestamp,
+            )
+        else:
+            _log_blocked_call(
+                run_id, agent_id, task_id, prompt_text, body.model,
+                est_avoided_cost, est_avoided_cost, blocked_latency, timestamp,
+            )
+        broker.publish(
+            {
+                "type": "blocked",
+                "timestamp": event_ts,
+                "agent_id": agent_id,
+                "requested_model": body.model,
+                "served_model": "burnbrake-gateway-block",
+                "actual_cost_usd": 0.0,
+                "unprotected_cost_usd": round(est_avoided_cost, 6),
+                "saved_usd": round(est_avoided_cost, 6),
+                "status": "blocked",
+                "reason": reason,
+                "log_line": f"BLOCKED — {agent_id} ({body.model}) | {reason} | saved ${est_avoided_cost:.4f}",
+                "workbench_enabled": guardrails_on,
+            }
+        )
+        return 429, {"error": error_msg}, {"outcome": "blocked", "reason": reason}
 
     policy = get_policy(agent_id)
-    if policy.get("is_paused"):
-        if background_tasks is not None:
-            background_tasks.add_task(
-                _log_blocked_call,
-                run_id, agent_id, task_id, prompt_text, body.model,
-                est_avoided_cost, blocked_latency, timestamp,
+    reserved_cost = 0.0
+    downgraded = False
+    effective_model = body.model
+    breaker_enabled = False
+
+    if guardrails_on:
+        if policy.get("is_paused"):
+            return _emit_block("KILL SWITCH ACTIVE", "Agent service paused by operator")
+
+        if policy.get("circuit_tripped") or policy.get("circuit_open"):
+            return _emit_block(
+                "99.4% loop match (circuit tripped)",
+                "BurnBrake Circuit Breaker: Runaway loop halted for this agent.",
             )
-        else:
-            _log_blocked_call(
-                run_id, agent_id, task_id, prompt_text, body.model,
-                est_avoided_cost, blocked_latency, timestamp,
-            )
-        return (
-            429,
-            {"error": "Agent service paused by operator"},
-            {"outcome": "blocked", "reason": "paused"},
+
+        downgraded = bool(policy.get("auto_downgrade")) and not _is_cheap_model(body.model)
+        effective_model = "gemini-3.5-flash-lite" if policy.get("auto_downgrade") else body.model
+        reserved_cost = compute_simulated_cost(effective_model, est_tokens_in, body.max_tokens or 256)
+        budget_limit = float(policy.get("budget_limit_usd", 1.0))
+        rate_limit_rpm = int(policy.get("rate_limit_rpm", 30))
+
+        rejection = _reservations.try_reserve(
+            agent_id=agent_id,
+            current_db_spend=get_agent_spend(agent_id),
+            budget_limit=budget_limit,
+            current_db_rpm=count_calls_last_minute(agent_id, reference_timestamp=timestamp),
+            rate_limit_rpm=rate_limit_rpm,
+            reserved_cost=reserved_cost,
         )
-
-    if policy.get("circuit_tripped") or policy.get("circuit_open"):
-        if background_tasks is not None:
-            background_tasks.add_task(
-                _log_blocked_call,
-                run_id, agent_id, task_id, prompt_text, body.model,
-                est_avoided_cost, blocked_latency, timestamp,
-            )
-        else:
-            _log_blocked_call(
-                run_id, agent_id, task_id, prompt_text, body.model,
-                est_avoided_cost, blocked_latency, timestamp,
-            )
-        return (
-            429,
-            {"error": "BurnBrake Circuit Breaker: Runaway loop halted for this agent."},
-            {"outcome": "blocked", "reason": "circuit_tripped"},
-        )
-
-    downgraded = bool(policy.get("auto_downgrade")) and not _is_cheap_model(body.model)
-    effective_model = "gemini-3.5-flash-lite" if policy.get("auto_downgrade") else body.model
-    reserved_cost = compute_simulated_cost(effective_model, est_tokens_in, body.max_tokens or 256)
-    budget_limit = float(policy.get("budget_limit_usd", 1.0))
-    rate_limit_rpm = int(policy.get("rate_limit_rpm", 30))
-
-    rejection = _reservations.try_reserve(
-        agent_id=agent_id,
-        current_db_spend=get_agent_spend(agent_id),
-        budget_limit=budget_limit,
-        current_db_rpm=count_calls_last_minute(agent_id, reference_timestamp=timestamp),
-        rate_limit_rpm=rate_limit_rpm,
-        reserved_cost=reserved_cost,
-    )
-    if rejection is not None:
-        if background_tasks is not None:
-            background_tasks.add_task(
-                _log_blocked_call,
-                run_id, agent_id, task_id, prompt_text, body.model,
-                est_avoided_cost, blocked_latency, timestamp,
-            )
-        else:
-            _log_blocked_call(
-                run_id, agent_id, task_id, prompt_text, body.model,
-                est_avoided_cost, blocked_latency, timestamp,
-            )
-        return 429, {"error": rejection}, {"outcome": "blocked", "reason": rejection}
+        if rejection is not None:
+            reason = "BUDGET CAPPED" if "budget" in rejection.lower() else "RATE LIMITED (RPM)"
+            return _emit_block(reason, rejection)
+        breaker_enabled = bool(policy.get("breaker_enabled", True))
+    else:
+        # Workbench OFF: bypass all guardrails and bill at full frontier gpt-4o pricing
+        effective_model = "gpt-4o"
 
     litellm_messages = [{"role": m.role, "content": m.content} for m in body.messages]
     if not litellm_messages:
@@ -312,7 +324,8 @@ async def evaluate_policy_and_dispatch(
     try:
         provider_result = await dispatcher(litellm_messages, body.max_tokens)
     finally:
-        _reservations.release(agent_id, reserved_cost)
+        if guardrails_on and reserved_cost > 0:
+            _reservations.release(agent_id, reserved_cost)
 
     measured_latency_ms = int((time.perf_counter_ns() - start_ns) / 1_000_000)
     latency_ms = int(latency_override_ms) if latency_override_ms is not None else measured_latency_ms
@@ -326,10 +339,14 @@ async def evaluate_policy_and_dispatch(
         tokens_out = max(1, len(assistant_content.split()))
 
     served_model = str(provider_result.get("served_model") or "gemini/gemini-3.5-flash-lite")
-    cost_usd = compute_simulated_cost(effective_model, tokens_in, tokens_out)
-    requested_cost = compute_simulated_cost(body.model, tokens_in, tokens_out)
-    saved_usd = max(0.0, requested_cost - cost_usd) if effective_model != body.model else 0.0
-    breaker_enabled = bool(policy.get("breaker_enabled", True))
+    if guardrails_on:
+        cost_usd = compute_simulated_cost(effective_model, tokens_in, tokens_out)
+        unprotected_cost_usd = compute_simulated_cost("gpt-4o", tokens_in, tokens_out)
+        saved_usd = max(0.0, unprotected_cost_usd - cost_usd)
+    else:
+        cost_usd = compute_simulated_cost("gpt-4o", tokens_in, tokens_out)
+        unprotected_cost_usd = cost_usd
+        saved_usd = 0.0
 
     if background_tasks is not None:
         background_tasks.add_task(
@@ -345,6 +362,7 @@ async def evaluate_policy_and_dispatch(
             tokens_in=tokens_in,
             tokens_out=tokens_out,
             cost_usd=round(cost_usd, 8),
+            unprotected_cost_usd=round(unprotected_cost_usd, 8),
             saved_usd=round(saved_usd, 8),
             latency_ms=latency_ms,
             breaker_enabled=breaker_enabled,
@@ -364,12 +382,38 @@ async def evaluate_policy_and_dispatch(
             tokens_in=tokens_in,
             tokens_out=tokens_out,
             cost_usd=round(cost_usd, 8),
+            unprotected_cost_usd=round(unprotected_cost_usd, 8),
             saved_usd=round(saved_usd, 8),
             latency_ms=latency_ms,
             breaker_enabled=breaker_enabled,
             timestamp=timestamp,
             embedding_override=embedding_override,
         )
+
+    event_type = "downgraded" if downgraded else "call"
+    status_label = "downgraded" if downgraded else "allowed"
+    reason_text = (
+        f"Auto-downgraded {body.model} -> {effective_model}"
+        if downgraded
+        else ("Guardrails OFF (raw bleed)" if not guardrails_on else "Passed gateway policy")
+    )
+    log_prefix = "DOWNGRADED" if downgraded else ("RAW BLEED" if not guardrails_on else "ALLOWED")
+    broker.publish(
+        {
+            "type": event_type,
+            "timestamp": event_ts,
+            "agent_id": agent_id,
+            "requested_model": body.model,
+            "served_model": effective_model,
+            "actual_cost_usd": round(cost_usd, 6),
+            "unprotected_cost_usd": round(unprotected_cost_usd, 6),
+            "saved_usd": round(saved_usd, 6),
+            "status": status_label,
+            "reason": reason_text,
+            "log_line": f"{log_prefix} — {agent_id} ({effective_model}) | ${cost_usd:.4f} (unprotected ${unprotected_cost_usd:.4f})",
+            "workbench_enabled": guardrails_on,
+        }
+    )
 
     return (
         200,
@@ -386,9 +430,10 @@ async def evaluate_policy_and_dispatch(
                 "effective_model": effective_model,
                 "pricing_simulated": True,
                 "downgraded": downgraded,
+                "workbench_enabled": guardrails_on,
             },
         },
-        {"outcome": "downgraded" if downgraded else "allowed"},
+        {"outcome": status_label},
     )
 
 

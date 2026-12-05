@@ -54,6 +54,12 @@ class InMemoryFakeDB:
             "tokens_in": int(call_data.get("tokens_in", 0)),
             "tokens_out": int(call_data.get("tokens_out", 0)),
             "cost_usd": float(call_data.get("cost_usd", 0.0)),
+            "unprotected_cost_usd": float(
+                call_data.get(
+                    "unprotected_cost_usd",
+                    float(call_data.get("cost_usd", 0.0)) + float(call_data.get("saved_usd", 0.0)),
+                )
+            ),
             "saved_usd": float(call_data.get("saved_usd", 0.0)),
             "is_blocked": bool(call_data.get("is_blocked", False)),
             "latency_ms": int(call_data.get("latency_ms", 0)),
@@ -212,6 +218,15 @@ def fake_db(monkeypatch):
     monkeypatch.setattr(main_mod, "apply_fix_policy", db.apply_fix_policy)
     monkeypatch.setattr(main_mod, "reset_demo_data", db.reset_demo_data)
 
+    workbench_state = {"enabled": True}
+    monkeypatch.setattr(main_mod, "get_workbench_mode", lambda: workbench_state["enabled"])
+    monkeypatch.setattr(
+        main_mod,
+        "set_workbench_mode",
+        lambda val: workbench_state.__setitem__("enabled", bool(val)) or workbench_state["enabled"],
+    )
+    monkeypatch.setattr(proxy_mod, "get_workbench_mode", lambda: workbench_state["enabled"])
+
     monkeypatch.setattr(proxy_mod, "insert_call", db.insert_call)
     monkeypatch.setattr(proxy_mod, "get_policy", db.get_policy)
     monkeypatch.setattr(proxy_mod, "trip_circuit_policy", db.trip_circuit_policy)
@@ -233,11 +248,31 @@ def test_5_in_5m_circuit_breaker_allows_3_and_blocks_2(fake_db):
     result = asyncio.run(run_victim_simulation(speed="Instant"))
     assert result["status"] == "completed"
     assert result["run_id"].startswith("demo-")
-    # 5 summary-bot allowed + 3 research-bot allowed = 8 allowed; 2 research-bot blocked
-    assert result["allowed"] == 8
+    # 19 total workload steps: 14 non-loop + 3 research-bot allowed = 17 allowed; 2 research-bot blocked
+    assert result["allowed"] == 17
     assert result["blocked"] == 2
     assert result["failed"] == 0
     assert fake_db.get_policy("research-bot")["circuit_tripped"] is True
+
+
+def test_workbench_off_bypasses_guardrails_and_bills_unprotected(fake_db, monkeypatch):
+    from events import broker
+    from victim_agent import run_victim_simulation
+
+    q = broker.subscribe()
+    try:
+        with TestClient(main_mod.app) as client:
+            res = client.post("/api/workbench/mode", json={"enabled": False})
+            assert res.status_code == 200 and res.json()["enabled"] is False
+
+        result = asyncio.run(run_victim_simulation(speed="Instant"))
+        assert result["allowed"] == 19
+        assert result["blocked"] == 0
+        assert all(c["saved_usd"] == 0.0 for c in fake_db.calls)
+        assert all(c["cost_usd"] == c["unprotected_cost_usd"] for c in fake_db.calls)
+        assert not q.empty()
+    finally:
+        broker.unsubscribe(q)
 
 
 def test_policy_roundtrip_never_clears_circuit_tripped(fake_db):

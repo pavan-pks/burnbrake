@@ -4,6 +4,7 @@ import { Link, useLocation } from "react-router-dom";
 import { useCallback, useEffect, useState } from "react";
 import { IconMoon, IconSun } from "@/components/icons";
 import { checkHealth } from "@/lib/api";
+import { toggleWorkbenchMode, useLiveTelemetry } from "@/lib/liveStore";
 
 const LINKS = [
   { href: "/", label: "Monitor" },
@@ -20,6 +21,7 @@ export default function Navbar() {
   const { pathname } = useLocation();
   const [connection, setConnection] = useState<Connection>("checking");
   const [theme, setTheme] = useState<Theme>("light");
+  const { workbenchEnabled, workbenchBusy, streamConnected } = useLiveTelemetry();
 
   // The blocking head script has already decided the theme; read it back so the
   // toggle reflects reality without re-deriving it and causing a mismatch.
@@ -107,6 +109,34 @@ export default function Navbar() {
 
             <button
               type="button"
+              role="switch"
+              aria-checked={workbenchEnabled}
+              disabled={workbenchBusy}
+              onClick={() => void toggleWorkbenchMode()}
+              title={
+                workbenchEnabled
+                  ? "BurnBrake Guardrails ON: loops, caps, and auto-downgrade enforced"
+                  : "BurnBrake Guardrails OFF: raw unprotected frontier bleed"
+              }
+              className={`flex items-center gap-2 rounded-lg border px-3 py-1.5 font-mono text-[12px] font-medium leading-[18px] transition-colors disabled:opacity-50 ${
+                workbenchEnabled
+                  ? "border-emerald-500/50 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
+                  : "border-rose-500/50 bg-rose-500/10 text-rose-600 dark:text-rose-400"
+              }`}
+            >
+              <span
+                aria-hidden
+                className={`h-2 w-2 rounded-full ${
+                  workbenchEnabled ? "bg-emerald-500" : "bg-rose-500 animate-pulse"
+                }`}
+              />
+              <span>
+                Guardrails: {workbenchEnabled ? "ON (Protected)" : "OFF (Unprotected)"}
+              </span>
+            </button>
+
+            <button
+              type="button"
               onClick={toggleTheme}
               aria-label={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
               aria-pressed={theme === "dark"}
@@ -122,14 +152,14 @@ export default function Navbar() {
               <span
                 aria-hidden
                 className={`h-2 w-2 rounded-full ${
-                  online ? "bg-ink" : "animate-pulse bg-muted"
+                  online ? (streamConnected ? "bg-emerald-500" : "bg-ink") : "animate-pulse bg-muted"
                 }`}
               />
               <span className="sr-only sm:hidden">
-                {online ? "Online" : "Waking..."}
+                {online ? (streamConnected ? "Live SSE" : "Online") : "Waking..."}
               </span>
               <span className="hidden text-[14px] leading-[20px] text-muted sm:inline">
-                {online ? "Online" : "Waking..."}
+                {online ? (streamConnected ? "Live" : "Online") : "Waking..."}
               </span>
             </div>
           </div>

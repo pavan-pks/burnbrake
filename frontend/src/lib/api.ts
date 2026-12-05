@@ -40,6 +40,7 @@ export type CallRecord = {
   tokens_in: number;
   tokens_out: number;
   cost_usd: number;
+  unprotected_cost_usd: number;
   /** Spend the gateway prevented on this call (estimated for blocked calls). */
   saved_usd: number;
   /** True when the gateway refused the call (429) instead of proxying it. */
@@ -113,6 +114,26 @@ export type ReportRecord = {
 
 export type DemoTriggerResponse = {
   status: string;
+  run_id?: string;
+  allowed?: number;
+  downgraded?: number;
+  blocked?: number;
+  failed?: number;
+};
+
+export type StreamEvent = {
+  type: "call" | "blocked" | "downgraded" | "mode_changed" | "reset";
+  timestamp: string;
+  agent_id: string;
+  requested_model: string;
+  served_model: string;
+  actual_cost_usd: number;
+  unprotected_cost_usd: number;
+  saved_usd: number;
+  status: string;
+  reason: string;
+  log_line: string;
+  workbench_enabled?: boolean;
 };
 
 export type PolicyResponse = {
@@ -275,6 +296,10 @@ function normalizeCall(payload: unknown): CallRecord {
     tokens_in: asNumber(record.tokens_in),
     tokens_out: asNumber(record.tokens_out),
     cost_usd: asNumber(record.cost_usd),
+    unprotected_cost_usd: asNumber(
+      record.unprotected_cost_usd,
+      asNumber(record.cost_usd) + asNumber(record.saved_usd),
+    ),
     saved_usd: asNumber(record.saved_usd),
     is_blocked: Boolean(record.is_blocked),
     latency_ms: asNumber(record.latency_ms),
@@ -357,9 +382,36 @@ export async function getCalls(limit = 30): Promise<CallRecord[]> {
  * per-outcome breakdown. The run breakdown is therefore read back from
  * `/api/calls` once the rows land (see `summarizeReplay`).
  */
-export async function triggerDemo(): Promise<DemoTriggerResponse> {
-  const payload = await request<unknown>("/api/demo/trigger", { method: "POST" });
-  return { status: asString(asRecord(payload).status, "started") };
+export async function triggerDemo(
+  speed: "1x" | "10x" | "Instant" = "Instant",
+): Promise<DemoTriggerResponse> {
+  const param = speed.toLowerCase();
+  const payload = await request<unknown>(`/api/demo/trigger?speed=${encodeURIComponent(param)}`, {
+    method: "POST",
+    timeoutMs: 60_000,
+  });
+  const record = asRecord(payload);
+  return {
+    status: asString(record.status, "started"),
+    run_id: asString(record.run_id) || undefined,
+    allowed: record.allowed !== undefined ? asNumber(record.allowed) : undefined,
+    downgraded: record.downgraded !== undefined ? asNumber(record.downgraded) : undefined,
+    blocked: record.blocked !== undefined ? asNumber(record.blocked) : undefined,
+    failed: record.failed !== undefined ? asNumber(record.failed) : undefined,
+  };
+}
+
+export async function getWorkbenchMode(): Promise<{ enabled: boolean }> {
+  const payload = await request<unknown>("/api/workbench/mode");
+  return { enabled: Boolean(asRecord(payload).enabled) };
+}
+
+export async function setWorkbenchMode(enabled: boolean): Promise<{ enabled: boolean }> {
+  const payload = await request<unknown>("/api/workbench/mode", {
+    method: "POST",
+    body: { enabled },
+  });
+  return { enabled: Boolean(asRecord(payload).enabled) };
 }
 
 /** Wipes telemetry and reports so a demo starts from a clean slate. */
@@ -754,7 +806,9 @@ export type TelemetryPoint = {
   label: string;
   cumulative_spend_usd: number;
   cumulative_saved_usd: number;
+  cumulative_unprotected_usd: number;
   call_cost_usd: number;
+  unprotected_cost_usd: number;
   is_blocked: boolean;
 };
 
@@ -785,6 +839,7 @@ export type AgentBudgetRow = {
 
 export type Analytics = {
   total_burn_usd: number;
+  total_unprotected_usd: number;
   /** Total prevented spend. Non-null once `/api/analytics` is reachable. */
   total_saved_usd: number | null;
   savings_rate_pct: number | null;
@@ -837,11 +892,16 @@ function normalizeTier(payload: unknown): ModelTier {
 
 function normalizeSeriesPoint(payload: unknown): TelemetryPoint {
   const record = asRecord(payload);
+  const spend = asNumber(record.cumulative_spend_usd);
+  const saved = asNumber(record.cumulative_saved_usd);
+  const callCost = asNumber(record.call_cost_usd);
   return {
     label: asString(record.label),
-    cumulative_spend_usd: asNumber(record.cumulative_spend_usd),
-    cumulative_saved_usd: asNumber(record.cumulative_saved_usd),
-    call_cost_usd: asNumber(record.call_cost_usd),
+    cumulative_spend_usd: spend,
+    cumulative_saved_usd: saved,
+    cumulative_unprotected_usd: asNumber(record.cumulative_unprotected_usd, spend + saved),
+    call_cost_usd: callCost,
+    unprotected_cost_usd: asNumber(record.unprotected_cost_usd, callCost),
     is_blocked: Boolean(record.is_blocked),
   };
 }
@@ -895,6 +955,7 @@ export async function deriveAnalytics(
    */
   let runningSpend = 0;
   let runningSaved = 0;
+  let runningUnprotected = 0;
   let blockedCalls = 0;
 
   const series: TelemetryPoint[] = ordered.map((call) => {
@@ -904,11 +965,14 @@ export async function deriveAnalytics(
       latencySum += call.latency_ms;
       latencyCount += 1;
     }
+    const unprotected = call.unprotected_cost_usd || (call.cost_usd + call.saved_usd);
+    runningUnprotected += unprotected;
     if (call.is_blocked) {
       blockedCalls += 1;
       runningSaved += call.saved_usd;
     } else {
       runningSpend += call.cost_usd;
+      runningSaved += call.saved_usd;
     }
 
     const agent = byAgent.get(call.agent_id) ?? {
@@ -940,7 +1004,9 @@ export async function deriveAnalytics(
       label: clockLabel(call.timestamp),
       cumulative_spend_usd: Number(runningSpend.toFixed(6)),
       cumulative_saved_usd: Number(runningSaved.toFixed(6)),
+      cumulative_unprotected_usd: Number(runningUnprotected.toFixed(6)),
       call_cost_usd: Number(call.cost_usd.toFixed(6)),
+      unprotected_cost_usd: Number(unprotected.toFixed(6)),
       is_blocked: call.is_blocked,
     };
   });
@@ -953,6 +1019,7 @@ export async function deriveAnalytics(
 
   return {
     total_burn_usd: Number(runningSpend.toFixed(6)),
+    total_unprotected_usd: Number(runningUnprotected.toFixed(6)),
     total_saved_usd: Number(runningSaved.toFixed(6)),
     savings_rate_pct: savingsRate(runningSpend, runningSaved),
     total_tokens: totalTokens,
@@ -1062,12 +1129,17 @@ export async function getAnalytics(
   // The server's series is authoritative for its totals; fall back to summing
   // it only when the summary block is empty.
   const last = series.at(-1);
-  const totalBurn = last?.cumulative_spend_usd ?? derived.total_burn_usd;
-  const totalSaved = last?.cumulative_saved_usd ?? derived.total_saved_usd;
+  const totalBurn = asNumber(summary.total_spend_usd, last?.cumulative_spend_usd ?? derived.total_burn_usd);
+  const totalSaved = asNumber(summary.total_saved_usd, last?.cumulative_saved_usd ?? (derived.total_saved_usd ?? 0));
+  const totalUnprotected = asNumber(
+    summary.total_unprotected_usd,
+    last?.cumulative_unprotected_usd ?? (totalBurn + totalSaved),
+  );
 
   return {
     ...derived,
     total_burn_usd: totalBurn,
+    total_unprotected_usd: totalUnprotected,
     total_saved_usd: totalSaved,
     savings_rate_pct: asNumber(
       summary.savings_rate_pct,

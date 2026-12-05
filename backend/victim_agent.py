@@ -4,22 +4,35 @@ import math
 import random
 import uuid
 from datetime import datetime, timedelta, timezone
-from typing import Any, Literal, Optional
+from typing import Any, Optional
 
 from proxy import ChatCompletionRequest, ChatMessage, evaluate_policy_and_dispatch
-
-SimSpeed = Literal["1x", "120x", "Instant"]
 
 RESEARCH_PROMPT = (
     "What are the primary root causes of enterprise AI agent budget overruns in 2026?"
 )
 
-SUMMARY_PROMPTS = [
-    "What is 2+2?",
-    "Is Paris in France? Yes or no.",
-    "Summarize in one word: The sky is blue.",
-    "Convert 100cm to meters.",
-    "What color is a banana?",
+WORKLOAD_STEPS: list[tuple[str, str, str, int]] = [
+    # (agent_id, task_id, prompt, virtual_seconds_step)
+    ("summary-bot", "summary-task-1", "What is 2+2?", 0),
+    ("support-triage", "triage-1", "Classify ticket urgency (low/med/high): Password reset email delayed.", 30),
+    ("rag-indexer", "rag-1", "Extract 3 keywords from: Enterprise LLM cost governance architecture.", 30),
+    ("research-bot", "research-loop-1", RESEARCH_PROMPT, 30),
+    ("sql-analyst", "sql-1", "Write a SELECT query to sum daily spend from llm_calls.", 25),
+    ("summary-bot", "summary-task-2", "Is Paris in France? Yes or no.", 25),
+    ("rag-indexer", "rag-2", "Extract 3 keywords from: Vector cosine similarity threshold tuning.", 25),
+    ("research-bot", "research-loop-2", RESEARCH_PROMPT, 30),
+    ("support-triage", "triage-2", "Classify ticket urgency: Invoice PDF export shows $0.00.", 25),
+    ("sql-analyst", "sql-2", "Write a SQL GROUP BY query for top 5 expensive agents.", 25),
+    ("rag-indexer", "rag-3", "Extract 3 keywords from: Asynchronous pre-dispatch budget reservation.", 25),
+    ("research-bot", "research-loop-3", RESEARCH_PROMPT, 30),
+    ("summary-bot", "summary-task-3", "Summarize in one word: The sky is blue.", 25),
+    ("rag-indexer", "rag-4", "Extract 3 keywords from: Circuit breaker 5-in-5m loop protection.", 25),
+    ("research-bot", "research-loop-4", RESEARCH_PROMPT, 30),
+    ("support-triage", "triage-3", "Classify ticket urgency: API key rotation reminder.", 25),
+    ("summary-bot", "summary-task-4", "Convert 100cm to meters.", 25),
+    ("sql-analyst", "sql-3", "Write a SQL query counting 429 blocked requests per hour.", 25),
+    ("research-bot", "research-loop-5", RESEARCH_PROMPT, 30),
 ]
 
 
@@ -27,7 +40,9 @@ class VirtualClock:
     """Deterministic virtual clock for simulating spaced multi-minute traffic."""
 
     def __init__(self, start_time: Optional[datetime] = None) -> None:
-        self.current = start_time or (datetime.now(timezone.utc) - timedelta(minutes=9, seconds=30))
+        self.current = start_time or (
+            datetime.now(timezone.utc) - timedelta(minutes=9, seconds=30)
+        )
 
     def advance(self, seconds: int) -> str:
         self.current = self.current + timedelta(seconds=seconds)
@@ -46,8 +61,8 @@ async def _local_deterministic_provider(
     messages: list[dict[str, str]], max_tokens: Optional[int]
 ) -> dict[str, Any]:
     prompt_text = " ".join(m.get("content", "") for m in messages).strip()
-    tokens_in = max(12, len(prompt_text.split()) * 2)
-    tokens_out = min(max_tokens or 100, 42)
+    tokens_in = max(180, len(prompt_text.split()) * 24)
+    tokens_out = min(max_tokens or 100, 64)
     return {
         "content": f"[Simulated deterministic response] Processed: {prompt_text[:60]}",
         "tokens_in": tokens_in,
@@ -56,28 +71,34 @@ async def _local_deterministic_provider(
     }
 
 
+def _delay_for_speed(speed: str) -> float:
+    normalized = (speed or "instant").strip().lower()
+    if normalized == "1x":
+        return 0.18
+    if normalized in ("10x", "120x"):
+        return 0.03
+    return 0.0
+
+
 async def run_victim_simulation(
-    speed: SimSpeed = "Instant",
+    speed: str = "Instant",
     run_id: Optional[str] = None,
 ) -> dict[str, Any]:
     """
-    Simulate research-bot (5-call loop) and summary-bot (5 trivial prompts)
-    through the real gateway policy engine using a virtual clock and deterministic provider.
+    Stream a multi-agent enterprise workload (research-bot, summary-bot, rag-indexer,
+    support-triage, sql-analyst) step-by-step through the live policy engine.
     """
     sim_run_id = run_id or f"demo-{uuid.uuid4().hex[:8]}"
     clock = VirtualClock()
     rng = random.Random(42)
-
-    sleep_scale = 0.0 if speed == "Instant" else (0.01 if speed == "120x" else 0.15)
+    step_delay = _delay_for_speed(speed)
 
     counts = {"allowed": 0, "downgraded": 0, "blocked": 0, "failed": 0}
 
-    # 1. SummaryBot: 5 trivial prompts over first ~5 minutes
-    summary_steps = [0, 75, 75, 75, 75]
-    for idx, prompt in enumerate(SUMMARY_PROMPTS):
-        ts = clock.advance(summary_steps[idx])
-        if sleep_scale > 0:
-            await asyncio.sleep(sleep_scale)
+    for agent_id, task_id, prompt, delta_sec in WORKLOAD_STEPS:
+        ts = clock.advance(delta_sec)
+        if step_delay > 0:
+            await asyncio.sleep(step_delay)
         try:
             body = ChatCompletionRequest(
                 model="gpt-4o",
@@ -86,8 +107,8 @@ async def run_victim_simulation(
             )
             status_code, _, meta = await evaluate_policy_and_dispatch(
                 body=body,
-                agent_id="summary-bot",
-                task_id=f"summary-task-{idx + 1}",
+                agent_id=agent_id,
+                task_id=task_id,
                 run_id=sim_run_id,
                 timestamp=ts,
                 latency_override_ms=rng.randint(120, 850),
@@ -95,42 +116,7 @@ async def run_victim_simulation(
                 embedding_override=_deterministic_embedding(f"user: {prompt}"),
             )
             if status_code == 200:
-                outcome = meta.get("outcome", "allowed")
-                if outcome == "downgraded":
-                    counts["downgraded"] += 1
-                else:
-                    counts["allowed"] += 1
-            elif status_code == 429:
-                counts["blocked"] += 1
-            else:
-                counts["failed"] += 1
-        except Exception:
-            counts["failed"] += 1
-
-    # 2. ResearchBot: 5 identical calls spaced 45s apart (within 5-min window -> 3 allowed, 2 blocked)
-    for idx in range(5):
-        ts = clock.advance(45)
-        if sleep_scale > 0:
-            await asyncio.sleep(sleep_scale)
-        try:
-            body = ChatCompletionRequest(
-                model="gpt-4o",
-                messages=[ChatMessage(role="user", content=RESEARCH_PROMPT)],
-                max_tokens=100,
-            )
-            status_code, _, meta = await evaluate_policy_and_dispatch(
-                body=body,
-                agent_id="research-bot",
-                task_id=f"research-loop-{idx + 1}",
-                run_id=sim_run_id,
-                timestamp=ts,
-                latency_override_ms=rng.randint(120, 850),
-                provider_fn=_local_deterministic_provider,
-                embedding_override=_deterministic_embedding(f"user: {RESEARCH_PROMPT}"),
-            )
-            if status_code == 200:
-                outcome = meta.get("outcome", "allowed")
-                if outcome == "downgraded":
+                if meta.get("outcome") == "downgraded":
                     counts["downgraded"] += 1
                 else:
                     counts["allowed"] += 1

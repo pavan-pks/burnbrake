@@ -14,6 +14,7 @@ CREATE TABLE IF NOT EXISTS llm_calls (
   tokens_in INTEGER DEFAULT 0,
   tokens_out INTEGER DEFAULT 0,
   cost_usd FLOAT DEFAULT 0.0,
+  unprotected_cost_usd FLOAT DEFAULT 0.0,
   saved_usd FLOAT DEFAULT 0.0,
   is_blocked BOOLEAN DEFAULT FALSE,
   latency_ms INTEGER DEFAULT 0,
@@ -25,6 +26,7 @@ ALTER TABLE llm_calls ADD COLUMN IF NOT EXISTS run_id TEXT DEFAULT 'live';
 ALTER TABLE llm_calls ADD COLUMN IF NOT EXISTS requested_model VARCHAR;
 ALTER TABLE llm_calls ADD COLUMN IF NOT EXISTS served_model VARCHAR;
 ALTER TABLE llm_calls ADD COLUMN IF NOT EXISTS pricing_simulated BOOLEAN DEFAULT TRUE;
+ALTER TABLE llm_calls ADD COLUMN IF NOT EXISTS unprotected_cost_usd FLOAT DEFAULT 0.0;
 ALTER TABLE llm_calls ADD COLUMN IF NOT EXISTS saved_usd FLOAT DEFAULT 0.0;
 ALTER TABLE llm_calls ADD COLUMN IF NOT EXISTS is_blocked BOOLEAN DEFAULT FALSE;
 
@@ -65,3 +67,13 @@ CREATE TABLE IF NOT EXISTS reports (
 );
 
 ALTER TABLE reports ADD COLUMN IF NOT EXISTS run_id TEXT DEFAULT 'live';
+
+CREATE TABLE IF NOT EXISTS workbench_settings (
+  id INTEGER PRIMARY KEY DEFAULT 1,
+  guardrails_enabled BOOLEAN DEFAULT FALSE,
+  updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+INSERT INTO workbench_settings (id, guardrails_enabled)
+VALUES (1, FALSE)
+ON CONFLICT (id) DO NOTHING;

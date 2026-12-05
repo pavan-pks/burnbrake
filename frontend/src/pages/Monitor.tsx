@@ -1,97 +1,77 @@
-
-
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import AgentBudgetChart from "@/components/AgentBudgetChart";
 import BurnPreventedChart from "@/components/BurnPreventedChart";
 import CallLogTable from "@/components/CallLogTable";
 import CustomPromptBox from "@/components/CustomPromptBox";
+import LiveFirewallLog from "@/components/LiveFirewallLog";
 import SpendTicker from "@/components/SpendTicker";
 import { IconBolt } from "@/components/icons";
 import {
-  getDashboard,
   resetDemo,
   summarizeReplay,
   triggerDemo,
-  type Analytics,
-  type CallRecord,
   type ReplayBreakdown,
 } from "@/lib/api";
+import { refreshDashboard, useLiveTelemetry } from "@/lib/liveStore";
 
-const POLL_MS = 3_000;
-const FEED_LIMIT = 200;
+type ReplaySpeed = "1x" | "10x" | "Instant";
 
-/**
- * Replay pacing.
- *
- * The demo endpoint replays a fixed script through the proxy; the backend does
- * not accept a speed parameter, so these presets only control how long the UI
- * waits for the background task's rows to land before summarising the run:
- * 1x is a human-paced demo, 120x compresses it, Instant summarises immediately
- * after the first poll. Where the backend *can* go faster, the label is honest
- * about being a client-side wait rather than a server-side speed-up.
- */
-type ReplaySpeed = "1x" | "120x" | "Instant";
-
-const SPEEDS: { key: ReplaySpeed; label: string; settleMs: number }[] = [
-  { key: "1x", label: "1x", settleMs: 6_000 },
-  { key: "120x", label: "120x", settleMs: 1_500 },
-  { key: "Instant", label: "Instant", settleMs: 300 },
+const SPEEDS: { key: ReplaySpeed; label: string }[] = [
+  { key: "1x", label: "1x" },
+  { key: "10x", label: "10x" },
+  { key: "Instant", label: "Instant" },
 ];
 
 export default function MonitorPage() {
-  const [analytics, setAnalytics] = useState<Analytics | null>(null);
-  const [calls, setCalls] = useState<CallRecord[]>([]);
+  const { analytics, calls, workbenchEnabled, streamConnected, liveLogs } =
+    useLiveTelemetry();
   const [simulating, setSimulating] = useState(false);
-  const [speed, setSpeed] = useState<ReplaySpeed>("120x");
+  const [resetting, setResetting] = useState(false);
+  const [speed, setSpeed] = useState<ReplaySpeed>("10x");
   const [run, setRun] = useState<ReplayBreakdown | null>(null);
-  const inFlight = useRef(false);
-
-  const load = useCallback(async () => {
-    if (inFlight.current) return;
-    inFlight.current = true;
-    try {
-      // One request feeds the KPI strip, both charts and the table, so the
-      // numbers on screen can never disagree with each other. `getDashboard`
-      // prefers the combined /api/dashboard route and falls back to the split
-      // endpoints, so this path works against either backend.
-      const payload = await getDashboard(FEED_LIMIT);
-      setCalls(payload.calls.slice(0, 30));
-      setAnalytics(payload.analytics);
-    } catch {
-      /* Polling recovers on the next tick. */
-    } finally {
-      inFlight.current = false;
-    }
-  }, []);
-
-  useEffect(() => {
-    void load();
-    const interval = setInterval(() => {
-      void load();
-    }, POLL_MS);
-    return () => clearInterval(interval);
-  }, [load]);
 
   const onSimulate = async () => {
     if (simulating) return;
     setSimulating(true);
     setRun(null);
     try {
-      // Clear first so the breakdown describes this run, not the previous one.
-      await resetDemo();
-      await triggerDemo();
-      // The trigger returns immediately and works in a background task, so
-      // wait for the preset's settle window before reading the rows back.
-      const settle = SPEEDS.find((s) => s.key === speed)?.settleMs ?? 1_500;
-      await new Promise((resolve) => setTimeout(resolve, settle));
-      const payload = await getDashboard(FEED_LIMIT);
-      setCalls(payload.calls.slice(0, 30));
-      setAnalytics(payload.analytics);
-      setRun(summarizeReplay(payload.calls));
+      const res = await triggerDemo(speed);
+      await refreshDashboard();
+      if (
+        res.allowed !== undefined &&
+        res.downgraded !== undefined &&
+        res.blocked !== undefined &&
+        res.failed !== undefined
+      ) {
+        const total = res.allowed + res.downgraded + res.blocked + res.failed;
+        setRun({
+          total,
+          allowed: res.allowed,
+          downgraded: res.downgraded,
+          blocked: res.blocked,
+          failed: res.failed,
+        });
+      } else {
+        setRun(summarizeReplay(calls));
+      }
     } catch {
-      /* Polling recovers on the next tick. */
+      /* SSE / refresh recovers cleanly. */
     } finally {
       setSimulating(false);
+    }
+  };
+
+  const onReset = async () => {
+    if (resetting || simulating) return;
+    setResetting(true);
+    try {
+      await resetDemo();
+      setRun(null);
+      await refreshDashboard();
+    } catch {
+      /* Ignore transient errors. */
+    } finally {
+      setResetting(false);
     }
   };
 
@@ -102,9 +82,7 @@ export default function MonitorPage() {
           <SpendTicker analytics={analytics} />
         </div>
 
-        <div className="flex shrink-0 flex-col items-stretch gap-4 sm:flex-row sm:items-center">
-          {/* Speed presets are secondary: muted until hover/focus, per the
-              design system's rule for non-primary actions. */}
+        <div className="flex shrink-0 flex-col items-stretch gap-3 sm:flex-row sm:items-center">
           <div
             role="radiogroup"
             aria-label="Replay speed"
@@ -120,8 +98,10 @@ export default function MonitorPage() {
                   aria-checked={selected}
                   onClick={() => setSpeed(option.key)}
                   disabled={simulating}
-                  className={`rounded-lg px-2 py-2 font-mono text-[14px] leading-[20px] transition-colors disabled:opacity-40 ${
-                    selected ? "text-ink" : "text-muted hover:text-ink"
+                  className={`rounded-lg px-2.5 py-2 font-mono text-[14px] leading-[20px] transition-colors disabled:opacity-40 ${
+                    selected
+                      ? "bg-hairline/60 font-medium text-ink"
+                      : "text-muted hover:text-ink"
                   }`}
                 >
                   {option.label}
@@ -132,20 +112,25 @@ export default function MonitorPage() {
 
           <button
             type="button"
+            onClick={onReset}
+            disabled={resetting || simulating}
+            className="inline-flex shrink-0 items-center justify-center rounded-lg border border-hairline px-4 py-3 text-[14px] font-medium leading-[20px] text-muted transition-colors hover:border-muted hover:text-ink disabled:opacity-40"
+          >
+            {resetting ? "Resetting..." : "Reset Demo"}
+          </button>
+
+          <button
+            type="button"
             onClick={onSimulate}
             disabled={simulating}
             className="inline-flex shrink-0 items-center justify-center gap-2 rounded-lg bg-signal px-6 py-3 text-[14px] font-medium leading-[20px] text-surface transition-colors hover:bg-signal/90 disabled:bg-hairline disabled:text-muted"
           >
             <IconBolt />
-            {simulating ? "Replaying" : "Simulate Traffic"}
+            {simulating ? "Replaying..." : "Simulate Traffic"}
           </button>
         </div>
       </div>
 
-      {/*
-        Run breakdown. Only shown after a replay has been summarised, and only
-        with counts read back from the call log — never a predicted outcome.
-      */}
       {run && run.total > 0 && (
         <section aria-labelledby="run-breakdown-heading">
           <h2 id="run-breakdown-heading" className="sr-only">
@@ -184,6 +169,12 @@ export default function MonitorPage() {
           tiers={analytics?.tiers ?? []}
         />
       </div>
+
+      <LiveFirewallLog
+        logs={liveLogs}
+        streamConnected={streamConnected}
+        workbenchEnabled={workbenchEnabled}
+      />
 
       <div className="grid grid-cols-1 items-start gap-8 lg:grid-cols-[3fr_2fr]">
         <CallLogTable calls={calls} />
