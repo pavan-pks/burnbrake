@@ -57,12 +57,36 @@ def _deterministic_embedding(text: str) -> list[float]:
     return [v / norm for v in raw]
 
 
+def _enterprise_token_profile(agent_id: str, task_id: str) -> tuple[int, int]:
+    """Return realistic enterprise (tokens_in, tokens_out) for each simulated workload."""
+    if agent_id == "research-bot":
+        step = 1
+        if "-" in task_id:
+            try:
+                step = max(1, int(task_id.rsplit("-", 1)[-1]))
+            except ValueError:
+                step = 1
+        # Compounding history trap: 18k -> 28k -> 38k -> 48k -> 58k input tokens
+        return (8000 + step * 10000, 500 + step * 100)
+    if agent_id == "rag-indexer":
+        return (75000, 1200)
+    if agent_id == "sql-analyst":
+        return (50000, 1500)
+    if agent_id == "summary-bot":
+        return (36000, 400)
+    if agent_id == "support-triage":
+        return (30000, 500)
+    return (12000, 400)
+
+
 async def _local_deterministic_provider(
-    messages: list[dict[str, str]], max_tokens: Optional[int]
+    messages: list[dict[str, Any]],
+    max_tokens: Optional[int],
+    agent_id: str = "default-agent",
+    task_id: str = "default-task",
 ) -> dict[str, Any]:
-    prompt_text = " ".join(m.get("content", "") for m in messages).strip()
-    tokens_in = max(180, len(prompt_text.split()) * 24)
-    tokens_out = min(max_tokens or 100, 64)
+    prompt_text = " ".join(str(m.get("content", "")) for m in messages).strip()
+    tokens_in, tokens_out = _enterprise_token_profile(agent_id, task_id)
     return {
         "content": f"[Simulated deterministic response] Processed: {prompt_text[:60]}",
         "tokens_in": tokens_in,
@@ -105,6 +129,11 @@ async def run_victim_simulation(
                 messages=[ChatMessage(role="user", content=prompt)],
                 max_tokens=100,
             )
+            async def _provider(msgs: list[dict[str, Any]], mt: Optional[int]) -> dict[str, Any]:
+                return await _local_deterministic_provider(
+                    msgs, mt, agent_id=agent_id, task_id=task_id
+                )
+
             status_code, _, meta = await evaluate_policy_and_dispatch(
                 body=body,
                 agent_id=agent_id,
@@ -112,7 +141,7 @@ async def run_victim_simulation(
                 run_id=sim_run_id,
                 timestamp=ts,
                 latency_override_ms=rng.randint(120, 850),
-                provider_fn=_local_deterministic_provider,
+                provider_fn=_provider,
                 embedding_override=_deterministic_embedding(f"user: {prompt}"),
             )
             if status_code == 200:

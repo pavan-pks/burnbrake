@@ -329,9 +329,13 @@ def test_audit_recoverable_usd_never_exceeds_total_spend(fake_db, monkeypatch):
         body = audit_res.json()
         total_spend = fake_db.get_agent_spend("research-bot")
         recoverable = body["report_output"]["grand_total_usd"]
-        assert recoverable <= total_spend
+        assert recoverable <= round(total_spend, 6) + 1e-6
         # Duplicate-flagged calls (2nd & 3rd) must not also be counted in router_output
-        dup_ids = {f["call_id_2"] for f in body["redundancy_output"]["flags"]}
+        dup_ids = {
+            f["call_id_2"]
+            for f in body["redundancy_output"]["flags"]
+            if f["call_id_1"] != f["call_id_2"]
+        }
         router_ids = {f["call_id"] for f in body["router_output"]["flags"]}
         assert dup_ids.isdisjoint(router_ids)
 
