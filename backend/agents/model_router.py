@@ -21,6 +21,18 @@ def _compute_cheap_cost(tokens_in: int, tokens_out: int) -> float:
     return (tokens_in * 0.15 / 1_000_000.0) + (tokens_out * 0.60 / 1_000_000.0)
 
 
+def _heuristic_complexity_score(prompt_text: str) -> int:
+    """Deterministic fallback complexity scorer (1-10) when Gemini is geo-blocked."""
+    text = (prompt_text or "").strip()
+    lowered = text.lower()
+    heavy = ("architect", "security audit", "formal proof", "refactor entire", "distributed")
+    if len(text) >= 1200 or any(sig in lowered for sig in heavy):
+        return 7
+    if len(text) >= 400:
+        return 3
+    return 2
+
+
 def _extract_json_array(raw_text: str) -> list[dict[str, Any]]:
     text = (raw_text or "").strip()
     match = re.search(r"\[.*\]", text, re.DOTALL)
@@ -72,20 +84,25 @@ def model_router_node(state: BurnBrakeState) -> dict[str, Any]:
             f"Prompts:\n{json.dumps(payload)}"
         )
 
-        response = litellm.completion(
-            model="gemini/gemini-3.5-flash-lite",
-            messages=[{"role": "user", "content": scoring_prompt}],
-            num_retries=1,
-        )
-        raw_content = response.choices[0].message.content or "[]"
-        scored_items = _extract_json_array(raw_content)
-
         scores_by_id: dict[int, int] = {}
-        for item in scored_items:
-            if isinstance(item, dict) and "call_id" in item and "complexity" in item:
-                cid = int(item["call_id"])
-                score = max(1, min(10, int(item["complexity"])))
-                scores_by_id[cid] = score
+        try:
+            response = litellm.completion(
+                model="gemini/gemini-3.5-flash-lite",
+                messages=[{"role": "user", "content": scoring_prompt}],
+                num_retries=1,
+            )
+            raw_content = response.choices[0].message.content or "[]"
+            scored_items = _extract_json_array(raw_content)
+
+            for item in scored_items:
+                if isinstance(item, dict) and "call_id" in item and "complexity" in item:
+                    cid = int(item["call_id"])
+                    score = max(1, min(10, int(item["complexity"])))
+                    scores_by_id[cid] = score
+        except Exception:
+            for call in expensive_calls:
+                cid = int(call["id"])
+                scores_by_id[cid] = _heuristic_complexity_score(str(call.get("prompt") or ""))
 
         flags: list[ModelRouterFlag] = []
         total_overspend = 0.0
