@@ -112,7 +112,7 @@ export default function AgentsPage() {
             <span className="font-mono text-[12px] text-muted">
               {workbenchEnabled
                 ? "Enforced live on /proxy/v1"
-                : "Guardrails off — enable in header to enforce"}
+                : "Guardrails off: enable in header to enforce"}
             </span>
           </div>
 
@@ -139,11 +139,18 @@ export default function AgentsPage() {
                   const busy = busyId === agent.agent_id;
                   const isEditing = editingId === agent.agent_id;
                   const trippedOrPaused = agent.is_paused || agent.circuit_tripped;
-                  const statusLabel = agent.is_paused
-                    ? "Paused"
-                    : agent.circuit_tripped
-                      ? "Circuit tripped"
-                      : "Armed";
+                  const activeEnforced = workbenchEnabled && trippedOrPaused;
+                  const statusLabel = !workbenchEnabled
+                    ? agent.is_paused
+                      ? "Bypassed (paused)"
+                      : agent.circuit_tripped
+                        ? "Bypassed (tripped)"
+                        : "Bypassed"
+                    : agent.is_paused
+                      ? "Paused"
+                      : agent.circuit_tripped
+                        ? "Circuit tripped"
+                        : "Armed";
 
                   return (
                     <tr key={agent.agent_id} className="transition-colors hover:bg-paper/60">
@@ -188,10 +195,10 @@ export default function AgentsPage() {
                         {agent.calls}{" "}
                         <span className="text-muted">({agent.blocked_calls} blocked)</span>
                       </td>
-                      <td className="px-4 py-3 font-mono text-[12px]">
+                      <td className="px-4 py-3 text-[12px]">
                         <span
                           className={
-                            trippedOrPaused ? "font-medium text-signal" : "text-muted"
+                            activeEnforced ? "font-medium text-signal" : "text-muted"
                           }
                         >
                           {statusLabel}
