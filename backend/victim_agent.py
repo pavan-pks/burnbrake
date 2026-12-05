@@ -1,4 +1,7 @@
 import asyncio
+import random
+from datetime import datetime, timedelta, timezone
+
 import httpx
 
 RESEARCH_PROMPT = (
@@ -20,11 +23,19 @@ async def _send_proxy_call(
     agent_id: str,
     task_id: str,
     prompt: str,
+    offset_seconds: int,
 ) -> None:
+    demo_ts = (datetime.now(timezone.utc) - timedelta(seconds=offset_seconds)).isoformat()
+    demo_latency = str(random.randint(120, 850))
     try:
         await client.post(
             target_url,
-            headers={"X-Agent-ID": agent_id, "X-Task-ID": task_id},
+            headers={
+                "X-Agent-ID": agent_id,
+                "X-Task-ID": task_id,
+                "X-Demo-Timestamp": demo_ts,
+                "X-Demo-Latency-Ms": demo_latency,
+            },
             json={
                 "model": "gpt-4o",
                 "messages": [{"role": "user", "content": prompt}],
@@ -36,13 +47,15 @@ async def _send_proxy_call(
 
 
 async def _run_research_bot(client: httpx.AsyncClient, target_url: str) -> None:
-    for idx in range(5):
+    offsets = [200, 155, 110, 65, 20]
+    for idx, offset in enumerate(offsets):
         await _send_proxy_call(
             client,
             target_url,
             "research-bot",
             f"research-loop-{idx + 1}",
             RESEARCH_PROMPT,
+            offset,
         )
 
 
@@ -53,6 +66,7 @@ async def run_victim_simulation(base_url: str) -> None:
     2. summary-bot: 5 trivial prompts on gpt-4o concurrently (overprovisioned model).
     """
     target_url = f"{base_url.rstrip('/')}/proxy/v1/chat/completions"
+    summary_offsets = [570, 490, 410, 330, 250]
 
     async with httpx.AsyncClient(timeout=30.0) as client:
         summary_tasks = [
@@ -62,6 +76,7 @@ async def run_victim_simulation(base_url: str) -> None:
                 "summary-bot",
                 f"summary-task-{idx + 1}",
                 prompt,
+                summary_offsets[idx],
             )
             for idx, prompt in enumerate(SUMMARY_PROMPTS)
         ]

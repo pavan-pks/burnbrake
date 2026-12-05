@@ -17,6 +17,7 @@ from database import (
     apply_fix_policy,
     get_all_agents,
     get_all_calls,
+    get_analytics,
     get_latest_report,
     get_metrics,
     init_db,
@@ -87,6 +88,11 @@ def api_calls(limit: int = Query(default=30, ge=1, le=200)):
 @app.get("/api/agents")
 def api_agents():
     return get_all_agents()
+
+
+@app.get("/api/analytics")
+def api_analytics():
+    return get_analytics()
 
 
 @app.post("/api/demo/trigger")

@@ -58,9 +58,14 @@ def insert_call(call_data: dict[str, Any]) -> int:
     query = """
         INSERT INTO llm_calls (
             agent_id, task_id, prompt, response, model,
-            tokens_in, tokens_out, cost_usd, latency_ms, embedding
+            tokens_in, tokens_out, cost_usd, saved_usd, is_blocked,
+            latency_ms, embedding, timestamp
         )
-        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s::vector)
+        VALUES (
+            %s, %s, %s, %s, %s,
+            %s, %s, %s, %s, %s,
+            %s, %s::vector, COALESCE(%s::timestamptz, NOW())
+        )
         RETURNING id;
     """
     params = (
@@ -72,14 +77,125 @@ def insert_call(call_data: dict[str, Any]) -> int:
         int(call_data.get("tokens_in", 0)),
         int(call_data.get("tokens_out", 0)),
         float(call_data.get("cost_usd", 0.0)),
+        float(call_data.get("saved_usd", 0.0)),
+        bool(call_data.get("is_blocked", False)),
         int(call_data.get("latency_ms", 0)),
         vector_literal,
+        call_data.get("timestamp"),
     )
     with get_connection() as conn:
         with conn.cursor() as cur:
             cur.execute(query, params)
             row = cur.fetchone()
             return int(row["id"]) if row else 0
+
+
+def get_analytics() -> dict[str, Any]:
+    """Return chronological timeseries, model breakdown, and summary metrics over the last 100 calls."""
+    with get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT
+                    agent_id,
+                    model,
+                    COALESCE(tokens_in, 0)::int AS tokens_in,
+                    COALESCE(tokens_out, 0)::int AS tokens_out,
+                    COALESCE(cost_usd, 0.0)::float AS cost_usd,
+                    COALESCE(saved_usd, 0.0)::float AS saved_usd,
+                    COALESCE(is_blocked, FALSE) AS is_blocked,
+                    COALESCE(latency_ms, 0)::int AS latency_ms,
+                    timestamp
+                FROM (
+                    SELECT *
+                    FROM llm_calls
+                    ORDER BY timestamp DESC, id DESC
+                    LIMIT 100
+                ) recent
+                ORDER BY timestamp ASC, id ASC;
+                """
+            )
+            rows = cur.fetchall() or []
+
+            cur.execute(
+                """
+                SELECT
+                    (SELECT COUNT(DISTINCT agent_id)::int FROM llm_calls) AS active_agents,
+                    (SELECT COUNT(*)::int FROM agent_policies WHERE circuit_open = TRUE OR is_paused = TRUE) AS capped_agents;
+                """
+            )
+            agent_counts = cur.fetchone() or {"active_agents": 0, "capped_agents": 0}
+
+    cum_spend = 0.0
+    cum_saved = 0.0
+    total_latency = 0
+    total_tokens = 0
+    timeseries: list[dict[str, Any]] = []
+    model_agg: dict[str, dict[str, Any]] = {}
+
+    for r in rows:
+        cost = float(r["cost_usd"] or 0.0)
+        saved = float(r["saved_usd"] or 0.0)
+        blocked = bool(r["is_blocked"])
+        tokens = int(r["tokens_in"] or 0) + int(r["tokens_out"] or 0)
+        latency = int(r["latency_ms"] or 0)
+        model_name = str(r["model"])
+
+        cum_spend += cost
+        cum_saved += saved
+        total_latency += latency
+        total_tokens += tokens
+
+        label = r["timestamp"].strftime("%H:%M:%S") if r["timestamp"] else "00:00:00"
+        timeseries.append(
+            {
+                "label": label,
+                "cumulative_spend_usd": round(cum_spend, 6),
+                "cumulative_saved_usd": round(cum_saved, 6),
+                "call_cost_usd": round(cost, 6),
+                "is_blocked": blocked,
+            }
+        )
+
+        entry = model_agg.setdefault(
+            model_name,
+            {"model": model_name, "calls": 0, "tokens": 0, "spend_usd": 0.0, "saved_usd": 0.0},
+        )
+        entry["calls"] += 1
+        entry["tokens"] += tokens
+        entry["spend_usd"] += cost
+        entry["saved_usd"] += saved
+
+    by_model = sorted(
+        (
+            {
+                "model": m["model"],
+                "calls": m["calls"],
+                "tokens": m["tokens"],
+                "spend_usd": round(m["spend_usd"], 6),
+                "saved_usd": round(m["saved_usd"], 6),
+            }
+            for m in model_agg.values()
+        ),
+        key=lambda x: x["spend_usd"],
+        reverse=True,
+    )
+
+    total_combined = cum_spend + cum_saved
+    savings_rate = round((cum_saved / total_combined) * 100.0, 2) if total_combined > 0 else 0.0
+    avg_latency = round(total_latency / len(rows), 2) if rows else 0.0
+
+    return {
+        "timeseries": timeseries,
+        "by_model": by_model,
+        "summary": {
+            "avg_latency_ms": avg_latency,
+            "total_tokens": total_tokens,
+            "savings_rate_pct": savings_rate,
+            "active_agents": int(agent_counts["active_agents"] or 0),
+            "capped_agents": int(agent_counts["capped_agents"] or 0),
+        },
+    }
 
 
 def get_metrics() -> dict[str, Any]:
