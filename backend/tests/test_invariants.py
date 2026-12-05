@@ -424,3 +424,18 @@ def test_real_world_openai_passthrough_with_tools_and_downgrade(fake_db, monkeyp
         assert captured["model"] == "gpt-4o-mini"
         assert captured["tools"][0]["function"]["name"] == "get_weather"
 
+
+def test_policy_rejects_negative_budget_and_zero_rpm(fake_db):
+    with TestClient(main_mod.app) as client:
+        bad_budget = client.put(
+            "/api/policies/test-bot",
+            json={"budget_limit_usd": -5.0, "rate_limit_rpm": 30},
+        )
+        assert bad_budget.status_code == 422
+
+        bad_rpm = client.put(
+            "/api/policies/test-bot",
+            json={"budget_limit_usd": 1.0, "rate_limit_rpm": 0},
+        )
+        assert bad_rpm.status_code == 422
+

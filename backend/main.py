@@ -1,4 +1,5 @@
 import asyncio
+import hmac
 import os
 from datetime import datetime, timezone
 
@@ -12,7 +13,7 @@ from dotenv import load_dotenv
 from fastapi import Body, Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 litellm.drop_params = True
 
@@ -75,17 +76,17 @@ def require_operator_key(
     x_operator_key: Optional[str] = Header(default=None, alias="X-Operator-Key")
 ) -> None:
     expected = os.getenv("OPERATOR_API_KEY", "").strip()
-    if expected and x_operator_key != expected:
+    if expected and not hmac.compare_digest(x_operator_key or "", expected):
         raise HTTPException(status_code=401, detail="Invalid or missing X-Operator-Key")
 
 
 class AuditRequest(BaseModel):
-    agent_id: str
-    lookback_hours: int = 24
+    agent_id: str = Field(min_length=1, max_length=128)
+    lookback_hours: int = Field(default=24, ge=1, le=168)
 
 
 class DemoTriggerRequest(BaseModel):
-    speed: str = "Instant"
+    speed: str = Field(default="Instant", max_length=16)
 
 
 class WorkbenchModeRequest(BaseModel):
@@ -94,8 +95,8 @@ class WorkbenchModeRequest(BaseModel):
 
 class PolicyUpdateRequest(BaseModel):
     is_paused: bool = False
-    budget_limit_usd: float = 1.0
-    rate_limit_rpm: int = 30
+    budget_limit_usd: float = Field(default=1.0, gt=0.0, le=100000.0)
+    rate_limit_rpm: int = Field(default=30, ge=1, le=10000)
     breaker_enabled: bool = True
     circuit_tripped: Optional[bool] = None
     auto_downgrade: bool = False
