@@ -4,6 +4,8 @@ from typing import Any
 
 import litellm
 
+litellm.drop_params = True
+
 from agents.schemas import BurnBrakeState, ModelRouterFlag, ModelRouterOutput
 from database import get_calls_for_agent
 
@@ -61,7 +63,6 @@ def model_router_node(state: BurnBrakeState) -> dict[str, Any]:
         response = litellm.completion(
             model="gemini/gemini-3.5-flash-lite",
             messages=[{"role": "user", "content": scoring_prompt}],
-            temperature=0.0,
             num_retries=1,
         )
         raw_content = response.choices[0].message.content or "[]"

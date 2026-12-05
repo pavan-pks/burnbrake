@@ -7,6 +7,8 @@ from fastapi import APIRouter, BackgroundTasks, Header
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
+litellm.drop_params = True
+
 from database import (
     count_recent_similar_calls,
     get_policy,

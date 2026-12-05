@@ -1,10 +1,16 @@
 import os
+
+os.environ.setdefault("LITELLM_LOCAL_MODEL_COST_MAP", "True")
+
 from contextlib import asynccontextmanager
 
+import litellm
 from dotenv import load_dotenv
-from fastapi import BackgroundTasks, FastAPI, HTTPException, Query, Request
+from fastapi import BackgroundTasks, FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
+
+litellm.drop_params = True
 
 from agents.schemas import BurnBrakeState
 from database import (
@@ -69,8 +75,10 @@ def api_calls(limit: int = Query(default=30, ge=1, le=200)):
 
 
 @app.post("/api/demo/trigger")
-async def api_demo_trigger(request: Request, background_tasks: BackgroundTasks):
-    base_url = str(request.base_url).rstrip("/")
+async def api_demo_trigger(background_tasks: BackgroundTasks):
+    base_url = os.getenv(
+        "DEMO_TARGET_URL", f"http://127.0.0.1:{os.getenv('PORT', '8000')}"
+    )
     background_tasks.add_task(run_victim_simulation, base_url)
     return {"status": "started"}
 
