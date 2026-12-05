@@ -6,6 +6,7 @@ import BurnPreventedChart from "@/components/BurnPreventedChart";
 import CallLogTable from "@/components/CallLogTable";
 import ConnectAgentPanel from "@/components/ConnectAgentPanel";
 import LiveFirewallLog from "@/components/LiveFirewallLog";
+import SavingsCard from "@/components/SavingsCard";
 import SpendTicker from "@/components/SpendTicker";
 import { IconBolt } from "@/components/icons";
 import {
@@ -328,6 +329,8 @@ export default function MonitorPage() {
         streamConnected={streamConnected}
         workbenchEnabled={workbenchEnabled}
       />
+
+      <SavingsCard analytics={analytics} />
 
       <CallLogTable calls={calls} />
     </div>

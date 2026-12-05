@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import SavingsCard from "@/components/SavingsCard";
 import { IconAlert, IconCheck, IconRefresh, IconX } from "@/components/icons";
 import {
   applyFixes,
@@ -11,6 +12,7 @@ import {
   resetPolicy,
   type ReportRecord,
 } from "@/lib/api";
+import { useLiveTelemetry } from "@/lib/liveStore";
 
 const DEFAULT_AGENTS = ["research-bot", "summary-bot"];
 
@@ -26,6 +28,7 @@ function usd(value: number): string {
 }
 
 export default function ReportPage() {
+  const { analytics } = useLiveTelemetry();
   const [agents, setAgents] = useState<string[]>(DEFAULT_AGENTS);
   const [agent, setAgent] = useState<string>(DEFAULT_AGENTS[0]);
   const [state, setState] = useState<LoadState>({ kind: "loading" });
@@ -197,6 +200,8 @@ export default function ReportPage() {
           </ReactMarkdown>
         </article>
       )}
+
+      <SavingsCard analytics={analytics} />
 
       {confirmReset && (
         <div
