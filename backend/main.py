@@ -1,0 +1,117 @@
+import os
+from contextlib import asynccontextmanager
+
+from dotenv import load_dotenv
+from fastapi import BackgroundTasks, FastAPI, HTTPException, Query, Request
+from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel
+
+from agents.schemas import BurnBrakeState
+from database import (
+    apply_fix_policy,
+    get_all_calls,
+    get_latest_report,
+    get_metrics,
+    init_db,
+    reset_policy,
+)
+from graph import audit_graph
+from proxy import router as proxy_router
+from victim_agent import run_victim_simulation
+
+load_dotenv()
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    init_db()
+    yield
+
+
+app = FastAPI(title="BurnBrake API", lifespan=lifespan)
+
+raw_origins = os.getenv("ALLOWED_ORIGINS", "*").strip()
+allowed_origins = (
+    ["*"]
+    if raw_origins == "*"
+    else [origin.strip() for origin in raw_origins.split(",") if origin.strip()]
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=allowed_origins,
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+app.include_router(proxy_router)
+
+
+class AuditRequest(BaseModel):
+    agent_id: str
+    lookback_hours: int = 24
+
+
+@app.get("/")
+def health_check():
+    return {"status": "online", "service": "BurnBrake"}
+
+
+@app.get("/api/metrics")
+def api_metrics():
+    return get_metrics()
+
+
+@app.get("/api/calls")
+def api_calls(limit: int = Query(default=30, ge=1, le=200)):
+    return get_all_calls(limit=limit)
+
+
+@app.post("/api/demo/trigger")
+async def api_demo_trigger(request: Request, background_tasks: BackgroundTasks):
+    base_url = str(request.base_url).rstrip("/")
+    background_tasks.add_task(run_victim_simulation, base_url)
+    return {"status": "started"}
+
+
+@app.post("/api/audit")
+def api_audit(body: AuditRequest):
+    initial_state = BurnBrakeState(
+        agent_id=body.agent_id,
+        lookback_hours=body.lookback_hours,
+    )
+    result = audit_graph.invoke(initial_state)
+
+    redundancy_out = result.get("redundancy_output")
+    router_out = result.get("router_output")
+    report_out = result.get("report_output")
+
+    return {
+        "redundancy_output": redundancy_out.model_dump() if redundancy_out else {},
+        "router_output": router_out.model_dump() if router_out else {},
+        "report_output": report_out.model_dump() if report_out else {},
+    }
+
+
+@app.get("/api/report/{agent_id}")
+def api_get_report(agent_id: str):
+    report = get_latest_report(agent_id)
+    if not report:
+        raise HTTPException(
+            status_code=404,
+            detail=f"No audit report found for agent '{agent_id}'. Run POST /api/audit first.",
+        )
+    return report
+
+
+@app.post("/api/policies/{agent_id}/apply")
+def api_apply_policy(agent_id: str):
+    apply_fix_policy(agent_id)
+    return {"status": "applied", "agent_id": agent_id}
+
+
+@app.post("/api/policies/{agent_id}/reset")
+def api_reset_policy(agent_id: str):
+    reset_policy(agent_id)
+    return {"status": "reset", "agent_id": agent_id}

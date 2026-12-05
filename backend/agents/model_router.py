@@ -1,0 +1,118 @@
+import json
+import re
+from typing import Any
+
+import litellm
+
+from agents.schemas import BurnBrakeState, ModelRouterFlag, ModelRouterOutput
+from database import get_calls_for_agent
+
+CHEAP_KEYWORDS = ("mini", "flash", "lite")
+
+
+def _is_expensive_model(model_name: str) -> bool:
+    lowered = (model_name or "").lower()
+    return not any(kw in lowered for kw in CHEAP_KEYWORDS)
+
+
+def _compute_cheap_cost(tokens_in: int, tokens_out: int) -> float:
+    return (tokens_in * 0.15 / 1_000_000.0) + (tokens_out * 0.60 / 1_000_000.0)
+
+
+def _extract_json_array(raw_text: str) -> list[dict[str, Any]]:
+    text = (raw_text or "").strip()
+    match = re.search(r"\[.*\]", text, re.DOTALL)
+    if not match:
+        return []
+    parsed = json.loads(match.group(0))
+    return parsed if isinstance(parsed, list) else []
+
+
+def model_router_node(state: BurnBrakeState) -> dict[str, Any]:
+    """
+    LangGraph Node 2: Batch-score expensive-model calls for complexity (1-10)
+    in ONE single gemini-3.5-flash-lite call and flag overprovisioned calls (complexity < 4).
+    """
+    try:
+        calls = get_calls_for_agent(state.agent_id, state.lookback_hours)
+        expensive_calls = [c for c in calls if _is_expensive_model(c.get("model", ""))]
+
+        if not expensive_calls:
+            return {
+                "router_output": ModelRouterOutput(flags=[], total_overspend_usd=0.0),
+                "node_error": None,
+            }
+
+        payload = [
+            {
+                "call_id": int(c["id"]),
+                "prompt": str(c.get("prompt", ""))[:400],
+            }
+            for c in expensive_calls
+        ]
+
+        scoring_prompt = (
+            "You are an AI cost auditor. Rate the reasoning complexity of each prompt on a 1-10 integer scale "
+            "(1 = trivial arithmetic/yes-no/one-word summary, 10 = deep multi-step architecture or research).\n"
+            "Return ONLY a valid JSON array of objects with keys `call_id` (int) and `complexity` (int 1-10).\n\n"
+            f"Prompts:\n{json.dumps(payload)}"
+        )
+
+        response = litellm.completion(
+            model="gemini/gemini-3.5-flash-lite",
+            messages=[{"role": "user", "content": scoring_prompt}],
+            temperature=0.0,
+            num_retries=1,
+        )
+        raw_content = response.choices[0].message.content or "[]"
+        scored_items = _extract_json_array(raw_content)
+
+        scores_by_id: dict[int, int] = {}
+        for item in scored_items:
+            if isinstance(item, dict) and "call_id" in item and "complexity" in item:
+                cid = int(item["call_id"])
+                score = max(1, min(10, int(item["complexity"])))
+                scores_by_id[cid] = score
+
+        flags: list[ModelRouterFlag] = []
+        total_overspend = 0.0
+
+        for call in expensive_calls:
+            cid = int(call["id"])
+            complexity = scores_by_id.get(cid, 5)
+            if complexity < 4:
+                tokens_in = int(call.get("tokens_in") or 0)
+                tokens_out = int(call.get("tokens_out") or 0)
+                cost_actual = float(call.get("cost_usd") or 0.0)
+                cost_mini = _compute_cheap_cost(tokens_in, tokens_out)
+                overspend = max(0.0, cost_actual - cost_mini)
+                total_overspend += overspend
+
+                prompt_text = str(call.get("prompt") or "")
+                preview = prompt_text[:90] + ("..." if len(prompt_text) > 90 else "")
+                flags.append(
+                    ModelRouterFlag(
+                        call_id=cid,
+                        prompt_preview=preview,
+                        complexity_score=complexity,
+                        model_used=str(call.get("model", "")),
+                        cost_actual_usd=round(cost_actual, 6),
+                        cost_mini_usd=round(cost_mini, 6),
+                        overspend_usd=round(overspend, 6),
+                        recommendation=(
+                            "Enable Auto-Downgrade policy to route low-complexity prompts "
+                            f"(score {complexity}/10) to gemini-3.5-flash-lite."
+                        ),
+                    )
+                )
+
+        output = ModelRouterOutput(
+            flags=flags,
+            total_overspend_usd=round(total_overspend, 6),
+        )
+        return {"router_output": output, "node_error": None}
+    except Exception as exc:
+        return {
+            "router_output": ModelRouterOutput(error=str(exc)),
+            "node_error": f"model_router_error: {exc}",
+        }
