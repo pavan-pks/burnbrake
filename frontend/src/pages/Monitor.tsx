@@ -152,10 +152,10 @@ export default function MonitorPage() {
             type="button"
             disabled={workbenchBusy}
             onClick={() => void toggleWorkbenchMode()}
-            className={`shrink-0 rounded-lg px-4 py-2 font-mono text-[12px] font-medium leading-[16px] transition-colors disabled:opacity-50 ${
+            className={`shrink-0 rounded-lg border px-4 py-2 font-mono text-[12px] font-medium leading-[16px] transition-colors disabled:opacity-50 ${
               workbenchEnabled
-                ? "border border-hairline bg-paper text-ink hover:border-muted"
-                : "bg-signal text-surface hover:bg-signal/90"
+                ? "border-hairline bg-paper text-ink hover:border-muted"
+                : "border-signal/60 bg-paper text-signal hover:border-signal"
             }`}
           >
             {workbenchEnabled ? "Disable guardrails" : "Enable guardrails"}

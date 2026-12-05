@@ -147,7 +147,7 @@ export default function AgentControlStrip({
                         aria-label={`Toggle auto-downgrade for ${agent.agent_id}`}
                         aria-pressed={agent.auto_downgrade}
                         onClick={() => void toggleDowngrade(agent)}
-                        className={`rounded-lg border px-3 py-1 font-mono text-[12px] transition-colors disabled:opacity-40 ${
+                        className={`min-h-[28px] rounded-lg border px-3 py-1 font-mono text-[12px] transition-colors disabled:opacity-40 ${
                           agent.auto_downgrade
                             ? "border-ink bg-ink text-surface"
                             : "border-hairline text-muted hover:border-muted hover:text-ink"
@@ -161,7 +161,7 @@ export default function AgentControlStrip({
                         aria-label={`${agent.is_paused ? "Resume" : "Pause"} ${agent.agent_id}`}
                         aria-pressed={agent.is_paused}
                         onClick={() => void togglePause(agent)}
-                        className={`rounded-lg border px-3 py-1 font-mono text-[12px] transition-colors disabled:opacity-40 ${
+                        className={`min-h-[28px] rounded-lg border px-3 py-1 font-mono text-[12px] transition-colors disabled:opacity-40 ${
                           agent.is_paused
                             ? "border-signal text-signal hover:bg-signal/10"
                             : "border-hairline text-muted hover:border-muted hover:text-ink"
@@ -175,7 +175,7 @@ export default function AgentControlStrip({
                           disabled={busy}
                           aria-label={`Reset circuit breaker for ${agent.agent_id}`}
                           onClick={() => void onResetBreaker(agent)}
-                          className="rounded-lg border border-signal px-3 py-1 font-mono text-[12px] text-signal transition-colors hover:bg-signal/10 disabled:opacity-40"
+                          className="min-h-[28px] rounded-lg border border-signal px-3 py-1 font-mono text-[12px] text-signal transition-colors hover:bg-signal/10 disabled:opacity-40"
                         >
                           Reset breaker
                         </button>

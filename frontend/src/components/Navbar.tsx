@@ -75,7 +75,7 @@ export default function Navbar() {
   const online = connection === "online";
 
   return (
-    <header className="sticky top-0 z-30 border-b border-hairline bg-paper/95 backdrop-blur">
+    <header className="bb-glass-bar sticky top-0 z-30 border-b border-hairline">
       <div className="mx-auto max-w-page">
         <nav aria-label="Primary" className="flex h-16 w-full items-center justify-between gap-4 px-4 sm:px-6">
           <div className="flex items-center gap-6 sm:gap-8">
