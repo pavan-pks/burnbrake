@@ -1,3 +1,4 @@
+import { useState } from "react";
 import type { Analytics } from "@/lib/api";
 
 type SavingsCardProps = {
@@ -5,12 +6,19 @@ type SavingsCardProps = {
 };
 
 export default function SavingsCard({ analytics }: SavingsCardProps) {
+  const [copiedMd, setCopiedMd] = useState(false);
+
   const unprotected = analytics?.total_unprotected_usd ?? 0;
   const billed = analytics?.total_burn_usd ?? 0;
   const saved = analytics?.total_saved_usd ?? 0;
   const pct = analytics?.savings_rate_pct ?? 0;
   const blocked = analytics?.blocked_calls ?? 0;
   const overhead = analytics?.gateway_overhead_ms ?? 14;
+  const totalCalls = analytics?.series.length ?? 0;
+
+  // Transparent 30-day projection at 1,000 calls/day scaled from observed session average
+  const avgSavedPerCall = totalCalls > 0 ? saved / totalCalls : 0;
+  const projected30dSaved = avgSavedPerCall * 1_000 * 30;
 
   const downloadSvg = () => {
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="680" height="220" viewBox="0 0 680 220">
@@ -34,6 +42,24 @@ export default function SavingsCard({ analytics }: SavingsCardProps) {
     URL.revokeObjectURL(url);
   };
 
+  const copyMarkdown = async () => {
+    const md = `### BurnBrake Spend Summary
+| Metric | Value |
+| --- | --- |
+| Unprotected baseline | $${unprotected.toFixed(4)} |
+| Actual billed | $${billed.toFixed(4)} |
+| Net saved | $${saved.toFixed(4)} (${pct.toFixed(1)}%) |
+| Blocked calls | ${blocked} (${Math.round(overhead)} ms gateway check) |
+| Projected 30d savings (at 1k calls/day) | $${Math.round(projected30dSaved).toLocaleString()} |`;
+    try {
+      await navigator.clipboard.writeText(md);
+      setCopiedMd(true);
+      setTimeout(() => setCopiedMd(false), 1800);
+    } catch {
+      /* Clipboard unavailable. */
+    }
+  };
+
   return (
     <section
       aria-labelledby="savings-card-heading"
@@ -45,16 +71,25 @@ export default function SavingsCard({ analytics }: SavingsCardProps) {
             Shareable savings card
           </h2>
           <p className="text-[13px] text-muted">
-            Export live spend and savings telemetry as an SVG card for reports or READMEs
+            Export live spend and savings telemetry as an SVG certificate or Markdown table
           </p>
         </div>
-        <button
-          type="button"
-          onClick={downloadSvg}
-          className="min-h-[36px] rounded-lg border border-hairline bg-paper px-4 py-2 font-mono text-[12px] font-medium text-ink transition-colors hover:border-muted"
-        >
-          Download SVG card
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => void copyMarkdown()}
+            className="min-h-[36px] rounded-lg border border-hairline bg-paper px-3 py-2 font-mono text-[12px] font-medium text-ink transition-colors hover:border-muted"
+          >
+            {copiedMd ? "Copied Markdown" : "Copy Markdown"}
+          </button>
+          <button
+            type="button"
+            onClick={downloadSvg}
+            className="min-h-[36px] rounded-lg border border-hairline bg-paper px-3 py-2 font-mono text-[12px] font-medium text-ink transition-colors hover:border-muted"
+          >
+            Download SVG
+          </button>
+        </div>
       </div>
 
       <div className="grid grid-cols-2 gap-4 rounded-lg border border-hairline bg-paper p-4 font-mono sm:grid-cols-4">
@@ -77,9 +112,9 @@ export default function SavingsCard({ analytics }: SavingsCardProps) {
           </p>
         </div>
         <div>
-          <p className="text-[12px] text-muted">Blocked / overhead</p>
+          <p className="text-[12px] text-muted">30d run-rate (1k/day)</p>
           <p className="numeric mt-1 text-[16px] font-semibold text-ink">
-            {blocked} · {Math.round(overhead)} ms
+            {totalCalls > 0 ? `$${Math.round(projected30dSaved).toLocaleString()}` : "—"}
           </p>
         </div>
       </div>
