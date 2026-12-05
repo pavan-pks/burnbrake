@@ -203,6 +203,15 @@ Running the reproducible in-process benchmark (`backend\.venv\Scripts\python.exe
 
 ---
 
+## Third-Party Attribution & Disclosure
+
+All core application code, proxy enforcement logic, LangGraph audit nodes, UI components, and benchmarks were developed during the **Dec 1 – Dec 7, 2026** sprint window. Third-party frameworks, libraries, APIs, and fonts used:
+
+- **Backend:** FastAPI, Uvicorn, Pydantic, LiteLLM, LangGraph, `psycopg` / PostgreSQL + `pgvector`, and Google Gemini (`gemini-3.5-flash-lite`, `gemini-embedding-001`).
+- **Frontend:** React 18, React Router 6, TypeScript, Vite 5, Tailwind CSS 3, Recharts, React Flow (`@xyflow/react`), `react-markdown`, `remark-gfm`, and Geist Sans / Geist Mono (`@fontsource/geist-sans`, `@fontsource/geist-mono`).
+
+---
+
 ## Team Information
 
 - **Project:** BurnBrake — Built by **Pavan** (`pavan-pks`) for the **Zyrelyx Global AI Hackathon (Dec 2026)**.
