@@ -21,6 +21,7 @@ from database import (
     get_latest_report,
     get_metrics,
     init_db,
+    reset_demo_data,
     reset_policy,
     upsert_policy,
 )
@@ -102,6 +103,12 @@ async def api_demo_trigger(background_tasks: BackgroundTasks):
     )
     background_tasks.add_task(run_victim_simulation, base_url)
     return {"status": "started"}
+
+
+@app.post("/api/demo/reset")
+def api_demo_reset():
+    reset_demo_data()
+    return {"status": "reset"}
 
 
 @app.post("/api/audit")

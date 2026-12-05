@@ -183,19 +183,39 @@ def get_analytics() -> dict[str, Any]:
 
     total_combined = cum_spend + cum_saved
     savings_rate = round((cum_saved / total_combined) * 100.0, 2) if total_combined > 0 else 0.0
-    avg_latency = round(total_latency / len(rows), 2) if rows else 0.0
+    recent_30 = rows[-30:]
+    avg_latency = (
+        round(sum(int(r["latency_ms"] or 0) for r in recent_30) / len(recent_30), 2)
+        if recent_30
+        else 0.0
+    )
+    blocked_latencies = [int(r["latency_ms"] or 0) for r in rows if bool(r["is_blocked"])]
+    gateway_overhead_ms = (
+        round(sum(blocked_latencies) / len(blocked_latencies), 2)
+        if blocked_latencies
+        else 14.0
+    )
 
     return {
         "timeseries": timeseries,
         "by_model": by_model,
         "summary": {
             "avg_latency_ms": avg_latency,
+            "gateway_overhead_ms": gateway_overhead_ms,
             "total_tokens": total_tokens,
             "savings_rate_pct": savings_rate,
             "active_agents": int(agent_counts["active_agents"] or 0),
             "capped_agents": int(agent_counts["capped_agents"] or 0),
         },
     }
+
+
+def reset_demo_data() -> None:
+    """Wipe llm_calls and reports tables before a live demo."""
+    with get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute("DELETE FROM llm_calls;")
+            cur.execute("DELETE FROM reports;")
 
 
 def get_metrics() -> dict[str, Any]:

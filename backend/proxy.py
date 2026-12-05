@@ -141,7 +141,7 @@ async def proxy_chat_completions(
     prompt_text = _extract_prompt_text(body.messages)
     est_tokens_in = max(10, len(prompt_text.split()))
     est_avoided_cost = max(0.0001, _compute_simulated_cost(body.model, est_tokens_in, 40))
-    blocked_latency = int(x_demo_latency_ms) if x_demo_latency_ms is not None else 12
+    blocked_latency = 14
 
     policy = get_policy(agent_id)
     if policy.get("is_paused"):
