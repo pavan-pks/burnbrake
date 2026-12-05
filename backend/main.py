@@ -34,7 +34,12 @@ from database import (
 from events import broker
 from graph import audit_graph
 from proxy import router as proxy_router
-from victim_agent import run_victim_simulation
+from victim_agent import (
+    get_continuous_status,
+    run_victim_simulation,
+    start_continuous_simulation,
+    stop_continuous_simulation,
+)
 
 load_dotenv()
 
@@ -191,8 +196,64 @@ async def api_demo_trigger(
     return await run_victim_simulation(speed=chosen_speed)
 
 
+@app.get("/api/demo/stream/status")
+def api_demo_stream_status():
+    return get_continuous_status()
+
+
+@app.post("/api/demo/stream/start", dependencies=[Depends(require_operator_key)])
+def api_demo_stream_start(
+    speed: Optional[str] = Query(default="1x"),
+    body: Optional[DemoTriggerRequest] = Body(default=None),
+):
+    chosen_speed = speed or (body.speed if body else "1x")
+    status = start_continuous_simulation(speed=chosen_speed)
+    broker.publish(
+        {
+            "type": "mode_changed",
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "agent_id": "simulator",
+            "requested_model": "",
+            "served_model": "",
+            "actual_cost_usd": 0.0,
+            "unprotected_cost_usd": 0.0,
+            "saved_usd": 0.0,
+            "status": "mode_changed",
+            "reason": f"Continuous simulation started ({chosen_speed})",
+            "log_line": f"STREAM START — Continuous multi-agent traffic ({chosen_speed})",
+            "workbench_enabled": get_workbench_mode(),
+            "continuous_running": True,
+        }
+    )
+    return status
+
+
+@app.post("/api/demo/stream/stop", dependencies=[Depends(require_operator_key)])
+async def api_demo_stream_stop():
+    status = await stop_continuous_simulation()
+    broker.publish(
+        {
+            "type": "mode_changed",
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "agent_id": "simulator",
+            "requested_model": "",
+            "served_model": "",
+            "actual_cost_usd": 0.0,
+            "unprotected_cost_usd": 0.0,
+            "saved_usd": 0.0,
+            "status": "mode_changed",
+            "reason": "Continuous simulation stopped",
+            "log_line": "STREAM STOP — Continuous simulation paused by operator",
+            "workbench_enabled": get_workbench_mode(),
+            "continuous_running": False,
+        }
+    )
+    return status
+
+
 @app.post("/api/demo/reset", dependencies=[Depends(require_operator_key)])
-def api_demo_reset():
+async def api_demo_reset():
+    await stop_continuous_simulation()
     reset_demo_data()
     broker.publish(
         {
@@ -208,6 +269,7 @@ def api_demo_reset():
             "reason": "Demo telemetry cleared",
             "log_line": "RESET — Cleared demo telemetry and reports",
             "workbench_enabled": get_workbench_mode(),
+            "continuous_running": False,
         }
     )
     return {"status": "reset"}

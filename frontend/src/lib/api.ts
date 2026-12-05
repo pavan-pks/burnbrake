@@ -134,6 +134,7 @@ export type StreamEvent = {
   reason: string;
   log_line: string;
   workbench_enabled?: boolean;
+  continuous_running?: boolean;
 };
 
 export type PolicyResponse = {
@@ -412,6 +413,36 @@ export async function setWorkbenchMode(enabled: boolean): Promise<{ enabled: boo
     body: { enabled },
   });
   return { enabled: Boolean(asRecord(payload).enabled) };
+}
+
+export async function getDemoStreamStatus(): Promise<{ running: boolean; run_id: string | null }> {
+  const payload = await request<unknown>("/api/demo/stream/status");
+  const rec = asRecord(payload);
+  return {
+    running: Boolean(rec.running),
+    run_id: typeof rec.run_id === "string" ? rec.run_id : null,
+  };
+}
+
+export async function startDemoStream(
+  speed: "1x" | "10x" | "Instant" = "1x",
+): Promise<{ running: boolean; run_id: string | null }> {
+  const payload = await request<unknown>(
+    `/api/demo/stream/start?speed=${encodeURIComponent(speed.toLowerCase())}`,
+    { method: "POST" },
+  );
+  const rec = asRecord(payload);
+  return {
+    running: Boolean(rec.running),
+    run_id: typeof rec.run_id === "string" ? rec.run_id : null,
+  };
+}
+
+export async function stopDemoStream(): Promise<{ running: boolean }> {
+  const payload = await request<unknown>("/api/demo/stream/stop", {
+    method: "POST",
+  });
+  return { running: Boolean(asRecord(payload).running) };
 }
 
 /** Wipes telemetry and reports so a demo starts from a clean slate. */

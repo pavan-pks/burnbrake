@@ -4,12 +4,15 @@ import AgentBudgetChart from "@/components/AgentBudgetChart";
 import AgentControlStrip from "@/components/AgentControlStrip";
 import BurnPreventedChart from "@/components/BurnPreventedChart";
 import CallLogTable from "@/components/CallLogTable";
+import ConnectAgentPanel from "@/components/ConnectAgentPanel";
 import CustomPromptBox from "@/components/CustomPromptBox";
 import LiveFirewallLog from "@/components/LiveFirewallLog";
 import SpendTicker from "@/components/SpendTicker";
 import { IconBolt } from "@/components/icons";
 import {
   resetDemo,
+  startDemoStream,
+  stopDemoStream,
   summarizeReplay,
   triggerDemo,
   type ReplayBreakdown,
@@ -35,15 +38,38 @@ export default function MonitorPage() {
     agents,
     workbenchEnabled,
     workbenchBusy,
+    continuousRunning,
     streamConnected,
     liveLogs,
   } = useLiveTelemetry();
   const [simulating, setSimulating] = useState(false);
+  const [streamBusy, setStreamBusy] = useState(false);
   const [resetting, setResetting] = useState(false);
-  const [speed, setSpeed] = useState<ReplaySpeed>("10x");
+  const [showConnect, setShowConnect] = useState(false);
+  const [speed, setSpeed] = useState<ReplaySpeed>("1x");
   const [run, setRun] = useState<ReplayBreakdown | null>(null);
 
-  const onSimulate = async () => {
+  const isEmptyState =
+    calls.length === 0 && agents.length === 0 && !continuousRunning;
+
+  const onToggleContinuous = async () => {
+    if (streamBusy) return;
+    setStreamBusy(true);
+    try {
+      if (continuousRunning) {
+        await stopDemoStream();
+      } else {
+        await startDemoStream(speed);
+      }
+      await refreshDashboard();
+    } catch {
+      /* SSE updates state cleanly. */
+    } finally {
+      setStreamBusy(false);
+    }
+  };
+
+  const onSimulateBatch = async () => {
     if (simulating) return;
     setSimulating(true);
     setRun(null);
@@ -89,9 +115,9 @@ export default function MonitorPage() {
   };
 
   return (
-    <div className="space-y-10">
+    <div className="animate-bb-fade-up space-y-10">
       <div
-        className={`flex flex-wrap items-center justify-between gap-4 rounded-card border px-5 py-3.5 ${
+        className={`flex flex-wrap items-center justify-between gap-4 rounded-card border px-5 py-3.5 transition-colors ${
           workbenchEnabled
             ? "border-emerald-500/30 bg-emerald-500/5"
             : "border-rose-500/30 bg-rose-500/5"
@@ -108,7 +134,7 @@ export default function MonitorPage() {
             <Link to="/tutorial" className="underline hover:text-ink">
               5-step interactive tutorial
             </Link>{" "}
-            or connect your own Python/JS agent in{" "}
+            or read{" "}
             <Link to="/docs" className="underline hover:text-ink">
               Docs
             </Link>
@@ -116,26 +142,80 @@ export default function MonitorPage() {
           </p>
         </div>
 
-        <button
-          type="button"
-          disabled={workbenchBusy}
-          onClick={() => void toggleWorkbenchMode()}
-          className={`shrink-0 rounded-lg px-4 py-2 font-mono text-[12px] font-semibold transition-colors disabled:opacity-50 ${
-            workbenchEnabled
-              ? "border border-emerald-500/40 bg-emerald-500/15 text-emerald-700 hover:bg-emerald-500/25 dark:text-emerald-300"
-              : "bg-signal text-surface hover:bg-signal/90"
-          }`}
-        >
-          {workbenchEnabled ? "Disable Guardrails" : "Enable Guardrails"}
-        </button>
+        <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => setShowConnect((v) => !v)}
+            className="rounded-lg border border-hairline bg-surface px-3.5 py-2 font-mono text-[12px] font-medium text-ink transition-colors hover:border-muted"
+          >
+            {showConnect ? "Hide Connect Agent" : "+ Connect Agent"}
+          </button>
+
+          <button
+            type="button"
+            disabled={workbenchBusy}
+            onClick={() => void toggleWorkbenchMode()}
+            className={`shrink-0 rounded-lg px-4 py-2 font-mono text-[12px] font-semibold transition-colors disabled:opacity-50 ${
+              workbenchEnabled
+                ? "border border-emerald-500/40 bg-emerald-500/15 text-emerald-700 hover:bg-emerald-500/25 dark:text-emerald-300"
+                : "bg-signal text-surface hover:bg-signal/90"
+            }`}
+          >
+            {workbenchEnabled ? "Disable Guardrails" : "Enable Guardrails"}
+          </button>
+        </div>
       </div>
+
+      {(isEmptyState || showConnect) && (
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-5">
+          <div className={isEmptyState ? "lg:col-span-3" : "lg:col-span-5"}>
+            <ConnectAgentPanel />
+          </div>
+          {isEmptyState && (
+            <section className="animate-bb-fade-up flex flex-col justify-between rounded-card border border-hairline bg-surface p-6 lg:col-span-2">
+              <div className="space-y-2">
+                <p className="font-mono text-[11px] uppercase tracking-wider text-signal">
+                  Hackathon Demo Sandbox
+                </p>
+                <h2 className="text-[18px] font-semibold text-ink">
+                  No Live Agents Connected Yet?
+                </h2>
+                <p className="text-[13px] leading-[20px] text-muted">
+                  Launch a continuous stream of 5 simulated enterprise agents
+                  (including a compounding-loop <code className="font-mono text-ink">research-bot</code>)
+                  and flip <strong>Guardrails ON/OFF</strong> mid-stream.
+                </p>
+              </div>
+              <div className="mt-6 flex flex-wrap items-center gap-3">
+                <button
+                  type="button"
+                  disabled={streamBusy}
+                  onClick={() => void onToggleContinuous()}
+                  className="inline-flex items-center gap-2 rounded-lg bg-signal px-5 py-2.5 text-[14px] font-medium text-surface transition-colors hover:bg-signal/90 disabled:opacity-50"
+                >
+                  <IconBolt />
+                  Start Continuous Demo
+                </button>
+                <button
+                  type="button"
+                  disabled={simulating}
+                  onClick={() => void onSimulateBatch()}
+                  className="rounded-lg border border-hairline px-4 py-2.5 text-[13px] font-medium text-ink transition-colors hover:border-muted disabled:opacity-50"
+                >
+                  Run 1 Batch
+                </button>
+              </div>
+            </section>
+          )}
+        </div>
+      )}
 
       <div className="flex flex-col gap-8 sm:flex-row sm:items-end sm:justify-between">
         <div className="min-w-0 sm:flex-1">
           <SpendTicker analytics={analytics} />
         </div>
 
-        <div className="flex shrink-0 flex-col items-stretch gap-3 sm:flex-row sm:items-center">
+        <div className="flex shrink-0 flex-col items-stretch gap-2.5 sm:flex-row sm:items-center">
           <div
             role="radiogroup"
             aria-label="Replay speed"
@@ -150,8 +230,8 @@ export default function MonitorPage() {
                   role="radio"
                   aria-checked={selected}
                   onClick={() => setSpeed(option.key)}
-                  disabled={simulating}
-                  className={`rounded-lg px-2.5 py-2 font-mono text-[14px] leading-[20px] transition-colors disabled:opacity-40 ${
+                  disabled={simulating || continuousRunning}
+                  className={`rounded-lg px-2.5 py-2 font-mono text-[13px] leading-[20px] transition-colors disabled:opacity-40 ${
                     selected
                       ? "bg-hairline/60 font-medium text-ink"
                       : "text-muted hover:text-ink"
@@ -167,25 +247,38 @@ export default function MonitorPage() {
             type="button"
             onClick={onReset}
             disabled={resetting || simulating}
-            className="inline-flex shrink-0 items-center justify-center rounded-lg border border-hairline px-4 py-3 text-[14px] font-medium leading-[20px] text-muted transition-colors hover:border-muted hover:text-ink disabled:opacity-40"
+            className="inline-flex shrink-0 items-center justify-center rounded-lg border border-hairline px-3.5 py-2.5 text-[13px] font-medium leading-[20px] text-muted transition-colors hover:border-muted hover:text-ink disabled:opacity-40"
           >
             {resetting ? "Resetting..." : "Reset Demo"}
           </button>
 
           <button
             type="button"
-            onClick={onSimulate}
-            disabled={simulating}
-            className="inline-flex shrink-0 items-center justify-center gap-2 rounded-lg bg-signal px-6 py-3 text-[14px] font-medium leading-[20px] text-surface transition-colors hover:bg-signal/90 disabled:bg-hairline disabled:text-muted"
+            onClick={() => void onSimulateBatch()}
+            disabled={simulating || continuousRunning}
+            className="inline-flex shrink-0 items-center justify-center rounded-lg border border-hairline px-3.5 py-2.5 text-[13px] font-medium leading-[20px] text-ink transition-colors hover:border-muted disabled:opacity-40"
+          >
+            {simulating ? "Running Batch..." : "1 Batch"}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void onToggleContinuous()}
+            disabled={streamBusy}
+            className={`inline-flex shrink-0 items-center justify-center gap-2 rounded-lg px-5 py-2.5 text-[14px] font-medium leading-[20px] transition-colors disabled:opacity-50 ${
+              continuousRunning
+                ? "border border-rose-500/50 bg-rose-500/15 text-rose-600 hover:bg-rose-500/25 dark:text-rose-400"
+                : "bg-signal text-surface hover:bg-signal/90"
+            }`}
           >
             <IconBolt />
-            {simulating ? "Replaying..." : "Simulate Traffic"}
+            {continuousRunning ? "Stop Continuous Stream" : "Continuous Demo"}
           </button>
         </div>
       </div>
 
       {run && run.total > 0 && (
-        <section aria-labelledby="run-breakdown-heading">
+        <section aria-labelledby="run-breakdown-heading" className="animate-bb-fade-up">
           <h2 id="run-breakdown-heading" className="sr-only">
             Last replay run
           </h2>

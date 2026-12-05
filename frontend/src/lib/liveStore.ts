@@ -2,6 +2,7 @@ import { useSyncExternalStore } from "react";
 import {
   API_BASE_URL,
   getDashboard,
+  getDemoStreamStatus,
   getWorkbenchMode,
   setWorkbenchMode,
   type Agent,
@@ -16,6 +17,7 @@ export type LiveTelemetryState = {
   agents: Agent[];
   workbenchEnabled: boolean;
   workbenchBusy: boolean;
+  continuousRunning: boolean;
   streamConnected: boolean;
   liveLogs: StreamEvent[];
 };
@@ -26,6 +28,7 @@ let state: LiveTelemetryState = {
   agents: [],
   workbenchEnabled: false,
   workbenchBusy: false,
+  continuousRunning: false,
   streamConnected: false,
   liveLogs: [],
 };
@@ -81,11 +84,16 @@ function handleStreamEvent(event: StreamEvent) {
       event.workbench_enabled !== undefined
         ? event.workbench_enabled
         : prev.workbenchEnabled;
+    const nextContinuous =
+      event.continuous_running !== undefined
+        ? event.continuous_running
+        : prev.continuousRunning;
 
     if (event.type === "reset") {
       return {
         ...prev,
         workbenchEnabled: nextWorkbench,
+        continuousRunning: nextContinuous,
         liveLogs: [event],
       };
     }
@@ -94,6 +102,7 @@ function handleStreamEvent(event: StreamEvent) {
       return {
         ...prev,
         workbenchEnabled: nextWorkbench,
+        continuousRunning: nextContinuous,
         liveLogs: nextLogs,
       };
     }
@@ -188,6 +197,11 @@ function ensureInitialized() {
   void getWorkbenchMode()
     .then(({ enabled }) => {
       setState((prev) => ({ ...prev, workbenchEnabled: enabled }));
+    })
+    .catch(() => {});
+  void getDemoStreamStatus()
+    .then(({ running }) => {
+      setState((prev) => ({ ...prev, continuousRunning: running }));
     })
     .catch(() => {});
   connectStream();

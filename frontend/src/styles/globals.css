@@ -288,3 +288,33 @@
 .report-markdown > :first-child {
   margin-top: 0;
 }
+
+@keyframes bb-fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes bb-slide-in {
+  from {
+    opacity: 0;
+    transform: translateX(-6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+.animate-bb-fade-up {
+  animation: bb-fade-up 0.35s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-bb-slide-in {
+  animation: bb-slide-in 0.22s cubic-bezier(0.16, 1, 0.3, 1) both;
+}

@@ -161,3 +161,90 @@ async def run_victim_simulation(
         "run_id": sim_run_id,
         **counts,
     }
+
+
+_continuous_task: Optional[asyncio.Task] = None
+_continuous_stop: Optional[asyncio.Event] = None
+_continuous_run_id: Optional[str] = None
+
+
+def get_continuous_status() -> dict[str, Any]:
+    running = _continuous_task is not None and not _continuous_task.done()
+    return {
+        "running": running,
+        "run_id": _continuous_run_id if running else None,
+    }
+
+
+async def _continuous_loop(speed: str, run_id: str, stop_event: asyncio.Event) -> None:
+    rng = random.Random(42)
+    normalized = (speed or "1x").strip().lower()
+    step_delay = 0.65 if normalized == "1x" else (0.18 if normalized in ("10x", "120x") else 0.06)
+    idx = 0
+
+    while not stop_event.is_set():
+        agent_id, task_id, prompt, _ = WORKLOAD_STEPS[idx % len(WORKLOAD_STEPS)]
+        idx += 1
+        ts = datetime.now(timezone.utc).isoformat()
+        try:
+            body = ChatCompletionRequest(
+                model="gpt-4o",
+                messages=[ChatMessage(role="user", content=prompt)],
+                max_tokens=100,
+            )
+
+            async def _provider(
+                msgs: list[dict[str, Any]],
+                mt: Optional[int],
+                _aid: str = agent_id,
+                _tid: str = task_id,
+            ) -> dict[str, Any]:
+                return await _local_deterministic_provider(
+                    msgs, mt, agent_id=_aid, task_id=_tid
+                )
+
+            await evaluate_policy_and_dispatch(
+                body=body,
+                agent_id=agent_id,
+                task_id=f"{task_id}-{idx}",
+                run_id=run_id,
+                timestamp=ts,
+                latency_override_ms=rng.randint(120, 850),
+                provider_fn=_provider,
+                embedding_override=_deterministic_embedding(f"user: {prompt}"),
+            )
+        except Exception:
+            pass
+
+        try:
+            await asyncio.wait_for(stop_event.wait(), timeout=step_delay)
+        except asyncio.TimeoutError:
+            pass
+
+
+def start_continuous_simulation(speed: str = "1x") -> dict[str, Any]:
+    global _continuous_task, _continuous_stop, _continuous_run_id
+    if _continuous_task is not None and not _continuous_task.done():
+        return {"running": True, "run_id": _continuous_run_id}
+
+    _continuous_stop = asyncio.Event()
+    _continuous_run_id = f"demo-{uuid.uuid4().hex[:8]}"
+    _continuous_task = asyncio.create_task(
+        _continuous_loop(speed, _continuous_run_id, _continuous_stop)
+    )
+    return {"running": True, "run_id": _continuous_run_id}
+
+
+async def stop_continuous_simulation() -> dict[str, Any]:
+    global _continuous_task, _continuous_stop, _continuous_run_id
+    if _continuous_stop is not None:
+        _continuous_stop.set()
+    if _continuous_task is not None and not _continuous_task.done():
+        try:
+            await asyncio.wait_for(_continuous_task, timeout=2.0)
+        except asyncio.TimeoutError:
+            _continuous_task.cancel()
+    _continuous_task = None
+    _continuous_stop = None
+    _continuous_run_id = None
+    return {"running": False, "run_id": None}

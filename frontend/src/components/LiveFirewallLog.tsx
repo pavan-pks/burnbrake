@@ -73,7 +73,7 @@ export default function LiveFirewallLog({
             {logs.map((entry, idx) => (
               <li
                 key={`${entry.timestamp}-${entry.agent_id}-${idx}`}
-                className="flex flex-wrap items-baseline gap-2"
+                className="animate-bb-slide-in flex flex-wrap items-baseline gap-2"
               >
                 <span className="shrink-0 text-muted">
                   [{formatClock(entry.timestamp)}]
