@@ -137,7 +137,7 @@ type JsonValue =
   string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue };
 
 type RequestOptions = {
-  method?: "GET" | "POST";
+  method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
   body?: JsonValue;
   headers?: Record<string, string>;
   timeoutMs?: number;
@@ -487,6 +487,112 @@ export async function resetPolicy(agentId: string): Promise<PolicyResponse> {
   const record = asRecord(payload);
   return {
     status: asString(record.status, "reset"),
+    agent_id: asString(record.agent_id, agentId),
+  };
+}
+
+/* -------------------------------------------------------------------------- */
+/* Agent Gateway                                                              */
+/* -------------------------------------------------------------------------- */
+
+export type AgentStatus = "active" | "stopped";
+
+export type Agent = {
+  agent_id: string;
+  status: AgentStatus;
+  budget_cap_usd: number;
+  spend_usd: number;
+  calls: number;
+  rate_limit_rpm: number;
+  auto_downgrade: boolean;
+  loop_breaker: boolean;
+  circuit_open: boolean;
+};
+
+/** Editable policy shape held by the inspector before it is saved. */
+export type AgentPolicyDraft = {
+  status: AgentStatus;
+  budget_cap_usd: number;
+  rate_limit_rpm: number;
+  auto_downgrade: boolean;
+  loop_breaker: boolean;
+};
+
+export type AgentPolicyInput = AgentPolicyDraft;
+
+function normalizeAgent(payload: unknown): Agent {
+  const record = asRecord(payload);
+  const rawStatus = asString(record.status, "active").toLowerCase();
+  return {
+    agent_id: asString(record.agent_id, "unknown-agent"),
+    status: rawStatus === "stopped" ? "stopped" : "active",
+    budget_cap_usd: asNumber(record.budget_cap_usd, asNumber(record.budget_usd)),
+    spend_usd: asNumber(record.spend_usd),
+    calls: asNumber(record.calls),
+    rate_limit_rpm: asNumber(record.rate_limit_rpm, asNumber(record.rate_limit)),
+    auto_downgrade: Boolean(record.auto_downgrade),
+    loop_breaker: Boolean(record.loop_breaker ?? record.circuit_open),
+    circuit_open: Boolean(record.circuit_open),
+  };
+}
+
+/** Agents reported by the dedicated gateway endpoint. */
+export async function getAgentRegistry(): Promise<Agent[]> {
+  const payload = await request<unknown>("/api/agents");
+  const list = Array.isArray(payload) ? payload : asArray(asRecord(payload).agents);
+  return list.map(normalizeAgent);
+}
+
+/**
+ * Agents derived from live telemetry.
+ *
+ * `GET /api/agents` is not part of the backend that ships today, and the
+ * `agent_policies` table has no budget/rate/service columns. Until it does, the
+ * canvas falls back to whatever agents the proxy has actually intercepted, so
+ * it reflects real traffic instead of inventing rows.
+ */
+export async function getAgents(): Promise<Agent[]> {
+  try {
+    return await getAgentRegistry();
+  } catch {
+    const metrics = await getMetrics();
+    return metrics.by_agent.map((entry) =>
+      normalizeAgent({
+        agent_id: entry.agent_id,
+        status: "active",
+        spend_usd: entry.spend_usd,
+        calls: entry.calls,
+        budget_cap_usd: 0,
+        rate_limit_rpm: 0,
+        auto_downgrade: false,
+        loop_breaker: false,
+        circuit_open: false,
+      }),
+    );
+  }
+}
+
+/** Persists the gateway policy. Backend route pending — see FRONTEND_HANDOVER §8. */
+export async function saveAgentPolicy(
+  agentId: string,
+  policy: AgentPolicyInput,
+): Promise<{ status: string; agent_id: string }> {
+  const payload = await request<unknown>(
+    `/api/policies/${encodeURIComponent(agentId)}`,
+    {
+      method: "PUT",
+      body: {
+        status: policy.status,
+        budget_cap_usd: policy.budget_cap_usd,
+        rate_limit_rpm: policy.rate_limit_rpm,
+        auto_downgrade: policy.auto_downgrade,
+        loop_breaker: policy.loop_breaker,
+      },
+    },
+  );
+  const record = asRecord(payload);
+  return {
+    status: asString(record.status, "saved"),
     agent_id: asString(record.agent_id, agentId),
   };
 }

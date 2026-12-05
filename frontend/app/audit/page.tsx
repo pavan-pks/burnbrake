@@ -1,56 +1,369 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import AgentGraph from "@/components/AgentGraph";
+import NodeInspector from "@/components/NodeInspector";
 import WasteChart from "@/components/WasteChart";
-import { IconArrowRight } from "@/components/icons";
-import { runAudit, type AuditResult } from "@/lib/api";
+import { IconAlert, IconArrowRight, IconX } from "@/components/icons";
+import {
+  getAgents,
+  resetPolicy,
+  runAudit,
+  type Agent,
+  type AgentPolicyDraft,
+  type AuditResult,
+} from "@/lib/api";
 
-const AGENTS = ["research-bot", "summary-bot"] as const;
-type AgentId = (typeof AGENTS)[number];
+const POLL_MS = 5_000;
 
-type AuditState =
-  | { kind: "idle" }
-  | { kind: "running" }
-  | { kind: "ready"; result: AuditResult }
+type AgentsState =
+  | { kind: "loading" }
+  | { kind: "ready"; agents: Agent[] }
   | { kind: "error"; message: string };
+
+type AutopsyState =
+  | { kind: "idle" }
+  | { kind: "ready"; agentId: string; result: AuditResult | null; message?: string };
 
 function usd(value: number): string {
   return `$${value.toFixed(4)}`;
 }
 
-function AgentSelector({
-  value,
-  onChange,
-  disabled,
-}: {
-  value: AgentId;
-  onChange: (next: AgentId) => void;
-  disabled: boolean;
-}) {
+function slugify(value: string): string {
+  return value
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+}
+
+export default function AuditPage() {
+  const [agentsState, setAgentsState] = useState<AgentsState>({ kind: "loading" });
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [autopsy, setAutopsy] = useState<AutopsyState>({ kind: "idle" });
+  const [registering, setRegistering] = useState(false);
+  const [registerValue, setRegisterValue] = useState("");
+  const registerRef = useRef<HTMLInputElement>(null);
+  const mounted = useRef(true);
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
+  const load = useCallback(async () => {
+    try {
+      const agents = await getAgents();
+      if (!mounted.current) return;
+      setAgentsState({ kind: "ready", agents });
+      setSelectedId((current) => {
+        if (!current) return null;
+        return agents.some((a) => a.agent_id === current) ? current : null;
+      });
+    } catch (error) {
+      if (!mounted.current) return;
+      setAgentsState((current) =>
+        current.kind === "ready"
+          ? current
+          : {
+              kind: "error",
+              message: error instanceof Error ? error.message : "Agents unavailable",
+            },
+      );
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+    const interval = setInterval(() => void load(), POLL_MS);
+    return () => clearInterval(interval);
+  }, [load]);
+
+  const agents = useMemo(
+    () => (agentsState.kind === "ready" ? agentsState.agents : []),
+    [agentsState],
+  );
+  const selected = useMemo(
+    () => agents.find((agent) => agent.agent_id === selectedId) ?? null,
+    [agents, selectedId],
+  );
+
+  const flaggedWaste =
+    autopsy.kind === "ready" && autopsy.result
+      ? autopsy.result.redundancy_output.total_waste_usd +
+        autopsy.result.router_output.total_overspend_usd
+      : 0;
+
+  const onSaved = useCallback((agentId: string, draft: AgentPolicyDraft) => {
+    setAgentsState((current) => {
+      if (current.kind !== "ready") return current;
+      return {
+        kind: "ready",
+        agents: current.agents.map((agent) =>
+          agent.agent_id === agentId ? { ...agent, ...draft } : agent,
+        ),
+      };
+    });
+  }, []);
+
+  const onReset = useCallback(async () => {
+    if (!selected) return;
+    await resetPolicy(selected.agent_id);
+    setAgentsState((current) => {
+      if (current.kind !== "ready") return current;
+      return {
+        kind: "ready",
+        agents: current.agents.map((agent) =>
+          agent.agent_id === selected.agent_id
+            ? { ...agent, auto_downgrade: false, loop_breaker: false, circuit_open: false }
+            : agent,
+        ),
+      };
+    });
+  }, [selected]);
+
+  const onRunAutopsy = useCallback(async (agentId: string) => {
+    try {
+      const result = await runAudit(agentId, 24);
+      if (mounted.current) setAutopsy({ kind: "ready", agentId, result });
+    } catch (error) {
+      if (mounted.current) {
+        setAutopsy({
+          kind: "ready",
+          agentId,
+          result: null,
+          message: error instanceof Error ? error.message : "Autopsy failed",
+        });
+      }
+    }
+  }, []);
+
+  const onRegister = () => {
+    setRegistering(true);
+    setRegisterValue("");
+    setTimeout(() => registerRef.current?.focus(), 0);
+  };
+
+  const submitRegister = () => {
+    const agentId = slugify(registerValue);
+    if (!agentId) return;
+
+    setAgentsState((current) => {
+      const existing = current.kind === "ready" ? current.agents : [];
+      if (existing.some((agent) => agent.agent_id === agentId)) return current;
+      return {
+        kind: "ready",
+        agents: [
+          ...existing,
+          {
+            agent_id: agentId,
+            status: "active",
+            budget_cap_usd: 0,
+            spend_usd: 0,
+            calls: 0,
+            rate_limit_rpm: 0,
+            auto_downgrade: false,
+            loop_breaker: false,
+            circuit_open: false,
+          },
+        ],
+      };
+    });
+    setSelectedId(agentId);
+    setRegistering(false);
+    setRegisterValue("");
+  };
+
   return (
-    <div role="tablist" aria-label="Agent" className="flex items-center gap-2">
-      {AGENTS.map((agent) => {
-        const selected = agent === value;
-        return (
-          <button
-            key={agent}
-            type="button"
-            role="tab"
-            aria-selected={selected}
-            disabled={disabled}
-            onClick={() => onChange(agent)}
-            className={`rounded-lg border px-3 py-2 font-mono text-[14px] leading-[20px] transition-colors disabled:opacity-40 ${
-              selected
-                ? "border-ink bg-ink text-surface"
-                : "border-hairline bg-surface text-muted hover:border-muted hover:text-ink"
-            }`}
+    <div className="space-y-12">
+      <div className="flex flex-wrap items-center justify-between gap-8">
+        <h1 className="text-[18px] font-semibold leading-[24px] text-ink">Audit</h1>
+        <Link
+          href="/report"
+          className="inline-flex items-center gap-2 text-[14px] leading-[20px] text-muted transition-colors hover:text-ink"
+        >
+          Report
+          <IconArrowRight />
+        </Link>
+      </div>
+
+      {/* Canvas + right-hand inspector, one surface, no nested boxes. */}
+      <section
+        aria-label="Agent gateway canvas"
+        className="flex h-[680px] w-full overflow-hidden rounded-panel border border-hairline bg-surface"
+      >
+        <div className="min-h-0 min-w-0 flex-1">
+          {agentsState.kind === "loading" ? (
+            <div className="flex h-full items-center px-6">
+              <p className="text-[14px] leading-[20px] text-muted">Loading agents.</p>
+            </div>
+          ) : agentsState.kind === "error" ? (
+            <div className="flex h-full items-center px-6">
+              <p className="flex items-center gap-2 text-[14px] leading-[20px] text-signal">
+                <IconAlert />
+                {agentsState.message}
+              </p>
+            </div>
+          ) : agents.length === 0 ? (
+            <div className="flex h-full flex-col justify-center px-6">
+              <p className="text-[14px] leading-[20px] text-muted">
+                No agents intercepted yet.
+              </p>
+              <button
+                type="button"
+                onClick={onRegister}
+                className="mt-4 inline-flex w-fit items-center gap-2 rounded-lg border border-hairline bg-surface px-3 py-2 text-[14px] font-medium leading-[20px] text-ink transition-colors hover:border-ink"
+              >
+                Register Agent
+                <IconArrowRight />
+              </button>
+            </div>
+          ) : (
+            <AgentGraph
+              agents={agents}
+              selectedAgentId={selectedId}
+              onSelectAgent={(id) => {
+                setSelectedId(id);
+                setAutopsy((current) =>
+                  current.kind === "ready" && current.agentId === id
+                    ? current
+                    : { kind: "idle" },
+                );
+              }}
+              onRegisterAgent={onRegister}
+            />
+          )}
+        </div>
+
+        {selected && (
+          <NodeInspector
+            key={selected.agent_id}
+            agent={selected}
+            liveSpendUsd={selected.spend_usd}
+            onClose={() => setSelectedId(null)}
+            onSaved={(draft) => onSaved(selected.agent_id, draft)}
+            onResetPolicy={onReset}
+            onRunAutopsy={onRunAutopsy}
+          />
+        )}
+      </section>
+
+      {/* Register-agent inline flow: one field, no modal stacking. */}
+      {registering && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-ink/20 p-6"
+          onClick={() => setRegistering(false)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="register-title"
+            onClick={(event) => event.stopPropagation()}
+            className="w-full max-w-md rounded-dialog border border-hairline bg-surface p-8"
           >
-            {agent}
-          </button>
-        );
-      })}
+            <div className="flex items-start justify-between gap-8">
+              <h2
+                id="register-title"
+                className="text-[18px] font-semibold leading-[24px] text-ink"
+              >
+                Register agent
+              </h2>
+              <button
+                type="button"
+                onClick={() => setRegistering(false)}
+                aria-label="Close"
+                className="rounded-lg p-1 text-muted transition-colors hover:text-ink"
+              >
+                <IconX />
+              </button>
+            </div>
+
+            <label
+              htmlFor="register-agent"
+              className="mt-8 block text-[14px] leading-[20px] text-muted"
+            >
+              Agent ID
+            </label>
+            <input
+              id="register-agent"
+              ref={registerRef}
+              value={registerValue}
+              onChange={(event) => setRegisterValue(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") submitRegister();
+                if (event.key === "Escape") setRegistering(false);
+              }}
+              placeholder="research-bot"
+              spellCheck={false}
+              className="mt-2 w-full rounded-lg bg-paper px-3 py-2 font-mono text-[14px] leading-[20px] text-ink placeholder:text-muted focus:outline-none"
+            />
+
+            <div className="mt-8 flex justify-end gap-4">
+              <button
+                type="button"
+                onClick={() => setRegistering(false)}
+                className="rounded-lg border border-hairline bg-surface px-4 py-2 text-[14px] font-medium leading-[20px] text-muted transition-colors hover:border-muted hover:text-ink"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={submitRegister}
+                disabled={slugify(registerValue).length === 0}
+                className="rounded-lg bg-signal px-4 py-2 text-[14px] font-medium leading-[20px] text-surface transition-colors hover:bg-signal/90 disabled:bg-hairline disabled:text-muted"
+              >
+                Add to canvas
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Autopsy output for whichever agent last ran. */}
+      <section aria-labelledby="autopsy-heading">
+        <div className="flex flex-wrap items-baseline justify-between gap-8">
+          <h2
+            id="autopsy-heading"
+            className="text-[18px] font-semibold leading-[24px] text-ink"
+          >
+            Autopsy
+          </h2>
+          {autopsy.kind === "ready" && autopsy.result && (
+            <p className="numeric font-mono text-[14px] leading-[20px] text-signal">
+              {usd(flaggedWaste)}
+            </p>
+          )}
+        </div>
+
+        {autopsy.kind === "idle" && (
+          <p className="mt-4 text-[14px] leading-[20px] text-muted">
+            No autopsy run. Select an agent and run one from its panel.
+          </p>
+        )}
+
+        {autopsy.kind === "ready" && autopsy.result === null && (
+          <p className="mt-4 flex items-center gap-2 text-[14px] leading-[20px] text-signal">
+            <IconAlert />
+            {autopsy.message ?? "Autopsy failed"}
+          </p>
+        )}
+
+        {autopsy.kind === "ready" && autopsy.result && (
+          <div className="mt-4">
+            <WasteChart
+              loopWasteUsd={autopsy.result.redundancy_output.total_waste_usd}
+              overspendUsd={autopsy.result.router_output.total_overspend_usd}
+            />
+
+            <div className="mt-8">
+              <FlagList result={autopsy.result} />
+            </div>
+          </div>
+        )}
+      </section>
     </div>
   );
 }
@@ -59,13 +372,19 @@ function FlagList({ result }: { result: AuditResult }) {
   const loopFlags = result.redundancy_output.flags;
   const routerFlags = result.router_output.flags;
 
+  if (loopFlags.length === 0 && routerFlags.length === 0) {
+    return (
+      <p className="text-[14px] leading-[20px] text-muted">
+        No flagged calls in the last 24 hours.
+      </p>
+    );
+  }
+
   return (
     <div className="space-y-8">
       {loopFlags.length > 0 && (
         <div>
-          <h3 className="text-[18px] font-semibold leading-[24px] text-ink">
-            Loop Waste
-          </h3>
+          <h3 className="text-[18px] font-semibold leading-[24px] text-ink">Loop Waste</h3>
           <ul>
             {loopFlags.map((flag) => (
               <li
@@ -107,8 +426,7 @@ function FlagList({ result }: { result: AuditResult }) {
               >
                 <div className="min-w-0 flex-1">
                   <p className="numeric font-mono text-[14px] leading-[20px] text-ink">
-                    Call {flag.call_id} · {flag.model_used} ·{" "}
-                    {flag.complexity_score}/10
+                    Call {flag.call_id} · {flag.model_used} · {flag.complexity_score}/10
                   </p>
                   <p className="mt-1 truncate text-[14px] leading-[20px] text-muted">
                     {flag.prompt_preview}
@@ -122,127 +440,6 @@ function FlagList({ result }: { result: AuditResult }) {
           </ul>
         </div>
       )}
-    </div>
-  );
-}
-
-export default function AuditPage() {
-  const [agent, setAgent] = useState<AgentId>("research-bot");
-  const [state, setState] = useState<AuditState>({ kind: "idle" });
-  const mounted = useRef(true);
-
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-    };
-  }, []);
-
-  const running = state.kind === "running";
-  const result = state.kind === "ready" ? state.result : null;
-
-  const loopWaste = result?.redundancy_output.total_waste_usd ?? 0;
-  const overspend = result?.router_output.total_overspend_usd ?? 0;
-  const wasteDetected = loopWaste > 0 || overspend > 0;
-  const flagCount =
-    (result?.redundancy_output.flags.length ?? 0) +
-    (result?.router_output.flags.length ?? 0);
-
-  const onRun = useCallback(async () => {
-    setState({ kind: "running" });
-    try {
-      const audit = await runAudit(agent, 24);
-      if (mounted.current) setState({ kind: "ready", result: audit });
-    } catch (error) {
-      if (mounted.current) {
-        setState({
-          kind: "error",
-          message: error instanceof Error ? error.message : "Audit failed",
-        });
-      }
-    }
-  }, [agent]);
-
-  return (
-    <div className="space-y-12">
-      <div className="flex flex-wrap items-center justify-between gap-8">
-        <div className="flex flex-wrap items-center gap-8">
-          <h1 className="text-[18px] font-semibold leading-[24px] text-ink">
-            Audit
-          </h1>
-          <AgentSelector value={agent} onChange={setAgent} disabled={running} />
-        </div>
-
-        <button
-          type="button"
-          onClick={onRun}
-          disabled={running}
-          className="inline-flex items-center gap-2 rounded-lg bg-signal px-6 py-3 text-[14px] font-medium leading-[20px] text-surface transition-colors hover:bg-signal/90 disabled:bg-hairline disabled:text-muted"
-        >
-          {running ? "Running" : "Run Audit"}
-          <IconArrowRight />
-        </button>
-      </div>
-
-      <div className="grid grid-cols-1 items-start gap-8 lg:grid-cols-2">
-        <AgentGraph agentId={agent} wasteDetected={wasteDetected} />
-        <WasteChart loopWasteUsd={loopWaste} overspendUsd={overspend} />
-      </div>
-
-      <section aria-labelledby="flagged-heading">
-        <div className="flex flex-wrap items-baseline justify-between gap-8">
-          <h2
-            id="flagged-heading"
-            className="text-[18px] font-semibold leading-[24px] text-ink"
-          >
-            Flagged Calls
-          </h2>
-          <div className="flex items-baseline gap-8">
-            {result && (
-              <p className="numeric font-mono text-[14px] leading-[20px] text-signal">
-                {usd(loopWaste + overspend)}
-              </p>
-            )}
-            <Link
-              href="/report"
-              className="inline-flex items-center gap-2 text-[14px] leading-[20px] text-muted transition-colors hover:text-ink"
-            >
-              Report
-              <IconArrowRight />
-            </Link>
-          </div>
-        </div>
-
-        {state.kind === "error" && (
-          <p className="mt-4 text-[14px] leading-[20px] text-signal">
-            {state.message}
-          </p>
-        )}
-
-        {state.kind === "running" && (
-          <p className="mt-4 text-[14px] leading-[20px] text-muted">
-            Auditing {agent}.
-          </p>
-        )}
-
-        {state.kind === "idle" && (
-          <p className="mt-4 text-[14px] leading-[20px] text-muted">
-            No audit run for {agent}.
-          </p>
-        )}
-
-        {result && flagCount === 0 && (
-          <p className="mt-4 text-[14px] leading-[20px] text-muted">
-            No flagged calls in the last 24 hours.
-          </p>
-        )}
-
-        {result && flagCount > 0 && (
-          <div className="mt-4">
-            <FlagList result={result} />
-          </div>
-        )}
-      </section>
     </div>
   );
 }
