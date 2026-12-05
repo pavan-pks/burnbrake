@@ -29,10 +29,7 @@ export default function AboutPage() {
   return (
     <div className="animate-bb-fade-up mx-auto max-w-4xl space-y-12">
       <header className="space-y-3 border-b border-hairline pb-6">
-        <p className="font-mono text-[12px] text-signal">
-          Architecture and models
-        </p>
-        <h1 className="text-[28px] font-semibold leading-[36px] tracking-[-0.02em] text-ink">
+        <h1 className="min-w-0 break-words text-[28px] font-semibold leading-[36px] tracking-[-0.02em] text-ink">
           Existing tools are the X-ray. BurnBrake is the surgeon.
         </h1>
         <p className="text-[16px] leading-[24px] text-muted">

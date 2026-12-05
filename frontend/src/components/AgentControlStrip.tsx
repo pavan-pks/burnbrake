@@ -116,16 +116,10 @@ export default function AgentControlStrip({
                   </td>
                   <td className="px-4 py-3 font-mono text-[12px]">
                     <span
-                      className={`inline-flex items-center gap-2 ${
+                      className={
                         trippedOrPaused ? "font-medium text-signal" : "text-muted"
-                      }`}
+                      }
                     >
-                      <span
-                        aria-hidden
-                        className={`h-1.5 w-1.5 rounded-full ${
-                          trippedOrPaused ? "bg-signal" : "bg-ink"
-                        }`}
-                      />
                       {statusLabel}
                     </span>
                   </td>

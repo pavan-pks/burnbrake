@@ -44,10 +44,7 @@ export default function TutorialPage() {
   return (
     <div className="animate-bb-fade-up mx-auto max-w-4xl space-y-12">
       <header className="space-y-3 border-b border-hairline pb-6">
-        <p className="font-mono text-[12px] text-signal">
-          Interactive walkthrough
-        </p>
-        <h1 className="text-[28px] font-semibold leading-[36px] tracking-[-0.02em] text-ink">
+        <h1 className="min-w-0 break-words text-[28px] font-semibold leading-[36px] tracking-[-0.02em] text-ink">
           How to use BurnBrake in 5 minutes
         </h1>
         <p className="text-[16px] leading-[24px] text-muted">
@@ -58,18 +55,10 @@ export default function TutorialPage() {
 
       <div className="flex flex-wrap items-center justify-between gap-4 rounded-card border border-hairline bg-surface p-6">
         <div className="space-y-1">
-          <p className="flex items-center gap-2 text-[14px] font-medium text-ink">
-            <span
-              aria-hidden
-              className={`h-1.5 w-1.5 rounded-full ${
-                workbenchEnabled ? "bg-ink" : "bg-signal"
-              }`}
-            />
-            <span>
-              Firewall state:{" "}
-              <span className={workbenchEnabled ? "text-ink" : "text-signal"}>
-                {workbenchEnabled ? "On (protected)" : "Off (unprotected)"}
-              </span>
+          <p className="text-[14px] font-medium text-ink">
+            Firewall state:{" "}
+            <span className={workbenchEnabled ? "text-ink" : "text-signal"}>
+              {workbenchEnabled ? "On (protected)" : "Off (unprotected)"}
             </span>
           </p>
           <p className="text-[14px] leading-[20px] text-muted">

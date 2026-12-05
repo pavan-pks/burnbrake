@@ -117,19 +117,11 @@ export default function MonitorPage() {
     <div className="animate-bb-fade-up space-y-12">
       <div className="flex flex-wrap items-center justify-between gap-4 rounded-card border border-hairline bg-surface px-6 py-4">
         <div className="space-y-1">
-          <div className="flex items-center gap-2">
-            <span
-              aria-hidden
-              className={`h-1.5 w-1.5 rounded-full ${
-                workbenchEnabled ? "bg-ink" : "bg-signal"
-              }`}
-            />
-            <p className="text-[14px] font-medium leading-[20px] text-ink">
-              {workbenchEnabled
-                ? "Firewall active: budgets, RPM limits, auto-downgrade, and loop circuit breakers enforced"
-                : "Unprotected mode: every call bills at frontier rates with zero loop or budget protection"}
-            </p>
-          </div>
+          <p className="text-[14px] font-medium leading-[20px] text-ink">
+            {workbenchEnabled
+              ? "Firewall active: budgets, RPM limits, auto-downgrade, and loop circuit breakers enforced"
+              : "Unprotected mode: every call bills at frontier rates with zero loop or budget protection"}
+          </p>
           <p className="text-[12px] leading-[16px] text-muted">
             Walk through the{" "}
             <Link to="/tutorial" className="underline hover:text-ink">
@@ -175,11 +167,8 @@ export default function MonitorPage() {
           {isEmptyState && (
             <section className="animate-bb-fade-up flex flex-col justify-between rounded-card border border-hairline bg-surface p-6 lg:col-span-2">
               <div className="space-y-2">
-                <p className="font-mono text-[12px] text-signal">
-                  Demo sandbox
-                </p>
                 <h2 className="text-[18px] font-semibold leading-[24px] text-ink">
-                  No live agents connected yet
+                  Demo sandbox
                 </h2>
                 <p className="text-[14px] leading-[20px] text-muted">
                   Launch a continuous stream of five simulated enterprise agents

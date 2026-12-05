@@ -81,9 +81,8 @@ export default function Navbar() {
           <div className="flex items-center gap-6 sm:gap-8">
             <Link
               to="/"
-              className="flex items-center gap-2 text-[18px] font-semibold leading-[24px] tracking-[-0.02em] text-ink"
+              className="text-[18px] font-semibold leading-[24px] tracking-[-0.02em] text-ink"
             >
-              <span className="inline-block h-2 w-2 rounded-sm bg-signal" aria-hidden />
               BurnBrake
             </Link>
 
@@ -120,21 +119,13 @@ export default function Navbar() {
                   ? "Guardrails on: loops, caps, and auto-downgrade enforced"
                   : "Guardrails off: unprotected frontier billing"
               }
-              className={`flex items-center gap-2 rounded-lg border px-3 py-2 font-mono text-[12px] font-medium leading-[16px] transition-colors disabled:opacity-50 ${
+              className={`rounded-lg border px-3 py-2 font-mono text-[12px] font-medium leading-[16px] transition-colors disabled:opacity-50 ${
                 workbenchEnabled
                   ? "border-hairline bg-surface text-ink hover:border-muted"
                   : "border-signal/40 bg-surface text-signal hover:border-signal"
               }`}
             >
-              <span
-                aria-hidden
-                className={`h-1.5 w-1.5 rounded-full ${
-                  workbenchEnabled ? "bg-ink" : "bg-signal"
-                }`}
-              />
-              <span>
-                Guardrails: {workbenchEnabled ? "On" : "Off"}
-              </span>
+              Guardrails: {workbenchEnabled ? "On" : "Off"}
             </button>
 
             <button

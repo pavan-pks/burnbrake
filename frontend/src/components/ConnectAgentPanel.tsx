@@ -72,9 +72,6 @@ resp = client.chat.completions.create(
   return (
     <section className="animate-bb-fade-up rounded-card border border-hairline bg-surface p-6 space-y-6">
       <div className="space-y-1">
-        <p className="font-mono text-[12px] text-signal">
-          Production onboarding
-        </p>
         <h2 className="text-[18px] font-semibold leading-[24px] text-ink">
           Connect your AI agents
         </h2>

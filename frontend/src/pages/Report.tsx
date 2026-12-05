@@ -6,13 +6,13 @@ import remarkGfm from "remark-gfm";
 import { IconAlert, IconCheck, IconRefresh, IconX } from "@/components/icons";
 import {
   applyFixes,
+  getAgents,
   getLatestReport,
   resetPolicy,
   type ReportRecord,
 } from "@/lib/api";
 
-const AGENTS = ["research-bot", "summary-bot"] as const;
-type AgentId = (typeof AGENTS)[number];
+const DEFAULT_AGENTS = ["research-bot", "summary-bot"];
 
 type Protection = "off" | "applied" | "resetting";
 
@@ -26,10 +26,23 @@ function usd(value: number): string {
 }
 
 export default function ReportPage() {
-  const [agent, setAgent] = useState<AgentId>("research-bot");
+  const [agents, setAgents] = useState<string[]>(DEFAULT_AGENTS);
+  const [agent, setAgent] = useState<string>(DEFAULT_AGENTS[0]);
   const [state, setState] = useState<LoadState>({ kind: "loading" });
   const [protection, setProtection] = useState<Protection>("off");
   const [confirmReset, setConfirmReset] = useState(false);
+
+  useEffect(() => {
+    getAgents()
+      .then((list) => {
+        if (list.length > 0) {
+          const ids = list.map((a) => a.agent_id);
+          setAgents(ids);
+          setAgent((prev) => (ids.includes(prev) ? prev : ids[0]));
+        }
+      })
+      .catch(() => {});
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -98,9 +111,9 @@ export default function ReportPage() {
         <div
           role="tablist"
           aria-label="Agent"
-          className="flex items-center gap-2"
+          className="flex flex-wrap items-center gap-2"
         >
-          {AGENTS.map((option) => {
+          {agents.map((option) => {
             const selected = option === agent;
             return (
               <button

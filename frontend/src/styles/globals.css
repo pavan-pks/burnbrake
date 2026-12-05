@@ -1,3 +1,4 @@
+/* Hallmark · built: burnbrake · redesign: polish · scope: app · direction: clearinghouse-telemetry */
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
@@ -49,6 +50,7 @@
   html {
     background-color: var(--paper);
     color: var(--ink);
+    overflow-x: clip;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     text-rendering: optimizeLegibility;
@@ -57,6 +59,7 @@
   body {
     background-color: var(--paper);
     color: var(--ink);
+    overflow-x: clip;
     min-height: 100vh;
   }
 
@@ -317,4 +320,11 @@
 
 .animate-bb-slide-in {
   animation: bb-slide-in 0.22s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-bb-fade-up,
+  .animate-bb-slide-in {
+    animation: none !important;
+  }
 }
