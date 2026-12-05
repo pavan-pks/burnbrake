@@ -1,12 +1,9 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import AgentBudgetChart from "@/components/AgentBudgetChart";
-import AgentControlStrip from "@/components/AgentControlStrip";
 import BurnPreventedChart from "@/components/BurnPreventedChart";
 import CallLogTable from "@/components/CallLogTable";
-import ConnectAgentPanel from "@/components/ConnectAgentPanel";
 import LiveFirewallLog from "@/components/LiveFirewallLog";
-import SavingsCard from "@/components/SavingsCard";
 import SpendTicker from "@/components/SpendTicker";
 import { IconBolt } from "@/components/icons";
 import {
@@ -17,11 +14,7 @@ import {
   triggerDemo,
   type ReplayBreakdown,
 } from "@/lib/api";
-import {
-  refreshDashboard,
-  toggleWorkbenchMode,
-  useLiveTelemetry,
-} from "@/lib/liveStore";
+import { refreshDashboard, useLiveTelemetry } from "@/lib/liveStore";
 
 type ReplaySpeed = "1x" | "10x" | "Instant";
 
@@ -37,7 +30,6 @@ export default function MonitorPage() {
     calls,
     agents,
     workbenchEnabled,
-    workbenchBusy,
     continuousRunning,
     streamConnected,
     liveLogs,
@@ -45,7 +37,6 @@ export default function MonitorPage() {
   const [simulating, setSimulating] = useState(false);
   const [streamBusy, setStreamBusy] = useState(false);
   const [resetting, setResetting] = useState(false);
-  const [showConnect, setShowConnect] = useState(false);
   const [speed, setSpeed] = useState<ReplaySpeed>("1x");
   const [run, setRun] = useState<ReplayBreakdown | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -119,107 +110,28 @@ export default function MonitorPage() {
   };
 
   return (
-    <div className="animate-bb-fade-up space-y-12">
-      <div className="flex flex-wrap items-center justify-between gap-4 rounded-card border border-hairline bg-surface px-6 py-4">
-        <div className="space-y-1">
-          <p className="text-[14px] font-medium leading-[20px] text-ink">
-            {workbenchEnabled
-              ? "Firewall active: budgets, RPM limits, auto-downgrade, and loop circuit breakers enforced"
-              : "Unprotected mode: every call bills at frontier rates with zero loop or budget protection"}
-          </p>
-          <p className="text-[12px] leading-[16px] text-muted">
-            Walk through the{" "}
-            <Link to="/tutorial" className="underline hover:text-ink">
-              5-step tutorial
-            </Link>{" "}
-            or read{" "}
-            <Link to="/docs" className="underline hover:text-ink">
-              Docs
-            </Link>{" "}
-            to integrate with OpenAI or LangChain
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-3">
-          <button
-            type="button"
-            onClick={() => setShowConnect((v) => !v)}
-            className="rounded-lg border border-hairline bg-paper px-3 py-2 text-[14px] font-medium leading-[20px] text-ink transition-colors hover:border-muted"
-          >
-            {showConnect ? "Hide connect agent" : "Connect agent"}
-          </button>
-
-          <button
-            type="button"
-            disabled={workbenchBusy}
-            onClick={() => void toggleWorkbenchMode()}
-            className={`shrink-0 rounded-lg border px-4 py-2 font-mono text-[12px] font-medium leading-[16px] transition-colors disabled:opacity-50 ${
-              workbenchEnabled
-                ? "border-hairline bg-paper text-ink hover:border-muted"
-                : "border-signal/60 bg-paper text-signal hover:border-signal"
-            }`}
-          >
-            {workbenchEnabled ? "Disable guardrails" : "Enable guardrails"}
-          </button>
-        </div>
-      </div>
-
-      {actionError && (
-        <p role="alert" className="rounded-lg border border-signal/40 bg-surface px-4 py-3 text-[13px] font-medium text-signal">
-          {actionError}
-        </p>
-      )}
-
-      {(isEmptyState || showConnect) && (
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-5">
-          <div className={isEmptyState ? "lg:col-span-3" : "lg:col-span-5"}>
-            <ConnectAgentPanel />
+    <div className="animate-bb-fade-up space-y-10">
+      {/* Compact Header + Controls */}
+      <div className="flex flex-col gap-6 border-b border-hairline pb-8 xl:flex-row xl:items-end xl:justify-between">
+        <div className="min-w-0 flex-1 space-y-2">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <h1 className="min-w-0 break-words text-[24px] font-semibold leading-[32px] tracking-[-0.02em] text-ink">
+              Live monitor
+            </h1>
+            <span className="font-mono text-[12px] text-muted">
+              {workbenchEnabled
+                ? "Guardrails enforced (loops, budgets, auto-downgrade)"
+                : "Guardrails bypassed — raw frontier billing"}
+            </span>
           </div>
-          {isEmptyState && (
-            <section className="animate-bb-fade-up flex flex-col justify-between rounded-card border border-hairline bg-surface p-6 lg:col-span-2">
-              <div className="space-y-2">
-                <h2 className="text-[18px] font-semibold leading-[24px] text-ink">
-                  Demo sandbox
-                </h2>
-                <p className="text-[14px] leading-[20px] text-muted">
-                  Launch a continuous stream of five simulated enterprise agents
-                  and toggle guardrails mid-run to compare counterfactual spend.
-                </p>
-              </div>
-              <div className="mt-6 flex flex-wrap items-center gap-3">
-                <button
-                  type="button"
-                  disabled={streamBusy}
-                  onClick={() => void onToggleContinuous()}
-                  className="inline-flex items-center gap-2 rounded-lg bg-signal px-5 py-2.5 text-[14px] font-medium leading-[20px] text-surface transition-colors hover:bg-signal/90 disabled:opacity-50"
-                >
-                  <IconBolt />
-                  Start continuous demo
-                </button>
-                <button
-                  type="button"
-                  disabled={simulating}
-                  onClick={() => void onSimulateBatch()}
-                  className="rounded-lg border border-hairline px-4 py-2.5 text-[14px] font-medium leading-[20px] text-ink transition-colors hover:border-muted disabled:opacity-50"
-                >
-                  Run 1 batch
-                </button>
-              </div>
-            </section>
-          )}
-        </div>
-      )}
-
-      <div className="flex flex-col gap-8 sm:flex-row sm:items-end sm:justify-between">
-        <div className="min-w-0 sm:flex-1">
           <SpendTicker analytics={analytics} />
         </div>
 
-        <div className="flex shrink-0 flex-col items-stretch gap-3 sm:flex-row sm:items-center">
+        <div className="flex shrink-0 flex-wrap items-center gap-2">
           <div
             role="radiogroup"
             aria-label="Replay speed"
-            className="reveal-trigger flex items-center gap-1"
+            className="flex items-center rounded-lg border border-hairline bg-surface p-1"
           >
             {SPEEDS.map((option) => {
               const selected = speed === option.key;
@@ -231,9 +143,9 @@ export default function MonitorPage() {
                   aria-checked={selected}
                   onClick={() => setSpeed(option.key)}
                   disabled={simulating || continuousRunning}
-                  className={`rounded-lg px-3 py-2 font-mono text-[14px] leading-[20px] transition-colors disabled:opacity-40 ${
+                  className={`min-h-[28px] rounded-md px-2.5 py-1 font-mono text-[12px] transition-colors disabled:opacity-40 ${
                     selected
-                      ? "bg-hairline/60 font-medium text-ink"
+                      ? "bg-ink font-medium text-surface"
                       : "text-muted hover:text-ink"
                   }`}
                 >
@@ -247,16 +159,16 @@ export default function MonitorPage() {
             type="button"
             onClick={onReset}
             disabled={resetting || simulating}
-            className="inline-flex shrink-0 items-center justify-center rounded-lg border border-hairline px-4 py-2.5 text-[14px] font-medium leading-[20px] text-muted transition-colors hover:border-muted hover:text-ink disabled:opacity-40"
+            className="min-h-[36px] rounded-lg border border-hairline bg-surface px-3.5 py-2 text-[13px] font-medium text-muted transition-colors hover:border-muted hover:text-ink disabled:opacity-40"
           >
-            {resetting ? "Resetting" : "Reset demo"}
+            {resetting ? "Resetting" : "Reset"}
           </button>
 
           <button
             type="button"
             onClick={() => void onSimulateBatch()}
             disabled={simulating || continuousRunning}
-            className="inline-flex shrink-0 items-center justify-center rounded-lg border border-hairline px-4 py-2.5 text-[14px] font-medium leading-[20px] text-ink transition-colors hover:border-muted disabled:opacity-40"
+            className="min-h-[36px] rounded-lg border border-hairline bg-surface px-3.5 py-2 text-[13px] font-medium text-ink transition-colors hover:border-muted disabled:opacity-40"
           >
             {simulating ? "Running" : "1 batch"}
           </button>
@@ -265,7 +177,7 @@ export default function MonitorPage() {
             type="button"
             onClick={() => void onToggleContinuous()}
             disabled={streamBusy}
-            className={`inline-flex shrink-0 items-center justify-center gap-2 rounded-lg px-5 py-2.5 text-[14px] font-medium leading-[20px] transition-colors disabled:opacity-50 ${
+            className={`inline-flex min-h-[36px] items-center justify-center gap-2 rounded-lg px-4 py-2 text-[13px] font-medium transition-colors disabled:opacity-50 ${
               continuousRunning
                 ? "border border-signal text-signal hover:bg-signal/10"
                 : "bg-signal text-surface hover:bg-signal/90"
@@ -278,17 +190,83 @@ export default function MonitorPage() {
       </div>
 
       {actionError && (
-        <p role="alert" className="rounded-lg border border-signal/40 bg-surface px-4 py-3 text-[13px] font-medium text-signal">
+        <p
+          role="alert"
+          className="rounded-lg border border-signal/40 bg-surface px-4 py-3 text-[13px] font-medium text-signal"
+        >
           {actionError}
         </p>
       )}
 
+      {/* Clean 2-Path Empty State when no traffic has arrived yet */}
+      {isEmptyState && (
+        <section
+          aria-label="Getting started"
+          className="grid grid-cols-1 gap-4 md:grid-cols-2"
+        >
+          <div className="flex flex-col justify-between rounded-card border border-hairline bg-surface p-6">
+            <div className="space-y-2">
+              <h2 className="text-[16px] font-semibold text-ink">
+                Connect your company&apos;s agents
+              </h2>
+              <p className="text-[14px] leading-[20px] text-muted">
+                Register an agent, pick its primary model and dollar cap, and route
+                OpenAI or LangChain traffic through BurnBrake.
+              </p>
+            </div>
+            <div className="mt-6 flex items-center gap-3">
+              <Link
+                to="/agents"
+                className="min-h-[36px] rounded-lg bg-ink px-4 py-2 text-[13px] font-medium text-surface transition-opacity hover:opacity-90"
+              >
+                Add an agent
+              </Link>
+              <Link
+                to="/docs"
+                className="min-h-[36px] rounded-lg border border-hairline px-4 py-2 text-[13px] font-medium text-ink transition-colors hover:border-muted"
+              >
+                SDK docs
+              </Link>
+            </div>
+          </div>
+
+          <div className="flex flex-col justify-between rounded-card border border-hairline bg-surface p-6">
+            <div className="space-y-2">
+              <h2 className="text-[16px] font-semibold text-ink">
+                Or run the sandbox simulation
+              </h2>
+              <p className="text-[14px] leading-[20px] text-muted">
+                Stream five enterprise bots with realistic context sizes and flip
+                Guardrails On in the header to watch savings diverge live.
+              </p>
+            </div>
+            <div className="mt-6 flex items-center gap-3">
+              <button
+                type="button"
+                disabled={streamBusy}
+                onClick={() => void onToggleContinuous()}
+                className="inline-flex min-h-[36px] items-center gap-2 rounded-lg bg-signal px-4 py-2 text-[13px] font-medium text-surface transition-colors hover:bg-signal/90 disabled:opacity-50"
+              >
+                <IconBolt />
+                Start continuous demo
+              </button>
+              <Link
+                to="/tutorial"
+                className="min-h-[36px] rounded-lg border border-hairline px-4 py-2 text-[13px] font-medium text-ink transition-colors hover:border-muted"
+              >
+                5-step guide
+              </Link>
+            </div>
+          </div>
+        </section>
+      )}
+
       {run && run.total > 0 && (
-        <section aria-labelledby="run-breakdown-heading" className="animate-bb-fade-up">
+        <section aria-labelledby="run-breakdown-heading">
           <h2 id="run-breakdown-heading" className="sr-only">
-            Last replay run
+            Last batch breakdown
           </h2>
-          <dl className="grid grid-cols-2 gap-x-8 gap-y-4 sm:grid-cols-4">
+          <dl className="grid grid-cols-2 gap-4 rounded-card border border-hairline bg-surface p-4 sm:grid-cols-4">
             {(
               [
                 { label: "Allowed", value: run.allowed, accent: false },
@@ -298,11 +276,9 @@ export default function MonitorPage() {
               ] as const
             ).map((item) => (
               <div key={item.label} className="min-w-0">
-                <dt className="text-[14px] leading-[20px] text-muted">
-                  {item.label}
-                </dt>
+                <dt className="text-[12px] text-muted">{item.label}</dt>
                 <dd
-                  className={`numeric mt-1 font-mono text-[16px] font-semibold leading-[24px] sm:text-[18px] ${
+                  className={`numeric mt-1 font-mono text-[16px] font-semibold ${
                     item.accent && item.value > 0 ? "text-signal" : "text-ink"
                   }`}
                 >
@@ -314,23 +290,24 @@ export default function MonitorPage() {
         </section>
       )}
 
-      <div className="grid grid-cols-1 gap-12 lg:grid-cols-2 lg:gap-8">
-        <BurnPreventedChart series={analytics?.series ?? []} />
-        <AgentBudgetChart
-          rows={analytics?.by_agent ?? []}
-          tiers={analytics?.tiers ?? []}
-        />
+      {/* Primary Charts */}
+      <div className="grid grid-cols-1 gap-8 lg:grid-cols-2">
+        <div className="rounded-card border border-hairline bg-surface p-6">
+          <BurnPreventedChart series={analytics?.series ?? []} />
+        </div>
+        <div className="rounded-card border border-hairline bg-surface p-6">
+          <AgentBudgetChart
+            rows={analytics?.by_agent ?? []}
+            tiers={analytics?.tiers ?? []}
+          />
+        </div>
       </div>
-
-      <AgentControlStrip agents={agents} workbenchEnabled={workbenchEnabled} />
 
       <LiveFirewallLog
         logs={liveLogs}
         streamConnected={streamConnected}
         workbenchEnabled={workbenchEnabled}
       />
-
-      <SavingsCard analytics={analytics} />
 
       <CallLogTable calls={calls} />
     </div>

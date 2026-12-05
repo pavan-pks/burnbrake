@@ -53,10 +53,10 @@ export default function BurnPreventedChart({ series }: BurnPreventedChartProps) 
           id="burn-chart-heading"
           className="text-[18px] font-semibold leading-[24px] text-ink"
         >
-          Counterfactual Spend: Unprotected vs. Actual Billed With BurnBrake
+          Counterfactual spend: unprotected vs. actual billed
         </h2>
         <span className="text-[12px] text-muted">
-          What raw gpt-4o would bill vs. BurnBrake enforced spend
+          Raw gpt-4o baseline vs. BurnBrake enforced spend
         </span>
       </div>
 
@@ -66,7 +66,7 @@ export default function BurnPreventedChart({ series }: BurnPreventedChartProps) 
         ) : data.length === 0 ? (
           <div className="flex h-full items-center">
             <p className="text-[14px] leading-[20px] text-muted">
-              No calls intercepted yet. Toggle Guardrails or click Simulate Traffic.
+              No calls intercepted yet. Start a demo run or send traffic via the proxy.
             </p>
           </div>
         ) : (

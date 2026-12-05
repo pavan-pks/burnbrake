@@ -1,4 +1,7 @@
+import { useState } from "react";
 import { API_BASE_URL } from "@/lib/api";
+
+type SdkTab = "python" | "typescript" | "langchain" | "curl";
 
 const ENDPOINTS = [
   {
@@ -44,59 +47,118 @@ const ENDPOINTS = [
 ] as const;
 
 export default function DocsPage() {
-  return (
-    <div className="animate-bb-fade-up mx-auto max-w-4xl space-y-12">
-      <header className="space-y-3 border-b border-hairline pb-6">
-        <h1 className="min-w-0 break-words text-[28px] font-semibold leading-[36px] tracking-[-0.02em] text-ink">
-          Integrate BurnBrake with any AI agent
-        </h1>
-        <p className="text-[16px] leading-[24px] text-muted">
-          Route your agents through BurnBrake with a single{" "}
-          <code className="font-mono text-ink">base_url</code> change. Provider API keys
-          are forwarded in memory and never persisted to disk.
-        </p>
-      </header>
+  const [tab, setTab] = useState<SdkTab>("python");
+  const [copied, setCopied] = useState(false);
 
-      <section className="space-y-4">
-        <h2 className="text-[18px] font-medium leading-[24px] text-ink">
-          1. SDK integration
-        </h2>
-
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-          <div className="rounded-card border border-hairline bg-surface p-6 space-y-3">
-            <h3 className="font-mono text-[14px] font-medium text-ink">
-              Python (OpenAI SDK)
-            </h3>
-            <pre className="overflow-x-auto rounded-lg border border-hairline bg-paper p-4 font-mono text-[12px] leading-[20px] text-ink">
-{`from openai import OpenAI
+  const snippets: Record<SdkTab, string> = {
+    python: `from openai import OpenAI
 
 client = OpenAI(
     base_url="${API_BASE_URL}/proxy/v1",
-    api_key="sk-...",
+    api_key="YOUR_OPENAI_ANTHROPIC_OR_GEMINI_KEY",
     default_headers={
         "X-Agent-ID": "billing-agent",
         "X-Task-ID": "invoice-run-42",
     },
-)`}
-            </pre>
-          </div>
+)
 
-          <div className="rounded-card border border-hairline bg-surface p-6 space-y-3">
-            <h3 className="font-mono text-[14px] font-medium text-ink">
-              TypeScript / Node.js
-            </h3>
-            <pre className="overflow-x-auto rounded-lg border border-hairline bg-paper p-4 font-mono text-[12px] leading-[20px] text-ink">
-{`import OpenAI from "openai";
+resp = client.chat.completions.create(
+    model="gpt-4o",
+    messages=[{"role": "user", "content": "Summarize invoice #4812"}],
+)`,
+    typescript: `import OpenAI from "openai";
 
 const client = new OpenAI({
   baseURL: "${API_BASE_URL}/proxy/v1",
   apiKey: process.env.OPENAI_API_KEY,
-  defaultHeaders: {
-    "X-Agent-ID": "support-triage",
-  },
-});`}
-            </pre>
+  defaultHeaders: { "X-Agent-ID": "support-triage" },
+});
+
+const resp = await client.chat.completions.create({
+  model: "gpt-4o",
+  messages: [{ role: "user", content: "Classify ticket #901" }],
+});`,
+    langchain: `from langchain_openai import ChatOpenAI
+
+llm = ChatOpenAI(
+    model="gpt-4o",
+    base_url="${API_BASE_URL}/proxy/v1",
+    api_key="YOUR_PROVIDER_KEY",
+    default_headers={"X-Agent-ID": "rag-indexer"},
+)`,
+    curl: `curl -X POST "${API_BASE_URL}/proxy/v1/chat/completions" \\
+  -H "Content-Type: application/json" \\
+  -H "Authorization: Bearer YOUR_PROVIDER_KEY" \\
+  -H "X-Agent-ID: custom-agent" \\
+  -d '{"model":"gpt-4o","messages":[{"role":"user","content":"Hello"}]}'`,
+  };
+
+  const onCopy = async () => {
+    try {
+      await navigator.clipboard.writeText(snippets[tab]);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1800);
+    } catch {
+      /* Clipboard unavailable. */
+    }
+  };
+
+  return (
+    <div className="animate-bb-fade-up mx-auto max-w-5xl space-y-10">
+      <header className="space-y-2 border-b border-hairline pb-6">
+        <h1 className="min-w-0 break-words text-[24px] font-semibold leading-[32px] tracking-[-0.02em] text-ink">
+          SDK and API reference
+        </h1>
+        <p className="text-[15px] leading-[22px] text-muted">
+          Route any agent through BurnBrake with one{" "}
+          <code className="font-mono text-ink">base_url</code> change. Provider keys are
+          forwarded in memory and never persisted to disk.
+        </p>
+      </header>
+
+      <section aria-labelledby="sdk-ref-heading" className="rounded-card border border-hairline bg-surface p-6 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h2 id="sdk-ref-heading" className="text-[18px] font-semibold text-ink">
+            1. SDK quick start
+          </h2>
+          <div className="flex flex-wrap items-center gap-2">
+            {(
+              [
+                { id: "python", label: "Python" },
+                { id: "typescript", label: "TypeScript" },
+                { id: "langchain", label: "LangChain" },
+                { id: "curl", label: "cURL" },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => setTab(opt.id)}
+                className={`min-h-[32px] rounded-lg border px-3 py-1 font-mono text-[12px] transition-colors ${
+                  tab === opt.id
+                    ? "border-ink bg-ink text-surface"
+                    : "border-hairline bg-paper text-muted hover:text-ink"
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
           </div>
+        </div>
+
+        <div className="space-y-2">
+          <div className="flex justify-end">
+            <button
+              type="button"
+              onClick={() => void onCopy()}
+              className="font-mono text-[12px] text-signal hover:underline"
+            >
+              {copied ? "Copied" : "Copy code"}
+            </button>
+          </div>
+          <pre className="overflow-x-auto rounded-lg border border-hairline bg-paper p-4 font-mono text-[12px] leading-[20px] text-ink">
+            {snippets[tab]}
+          </pre>
         </div>
       </section>
 

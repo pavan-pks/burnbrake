@@ -108,7 +108,7 @@ export default function AgentBudgetChart({ rows, tiers }: AgentBudgetChartProps)
           id="budget-chart-heading"
           className="text-[18px] font-semibold leading-[24px] text-ink"
         >
-          Spend vs Budget Cap
+          Spend vs. budget cap
         </h2>
         {data.length > 0 && (
           <p className="numeric font-mono text-[14px] leading-[20px] text-muted">

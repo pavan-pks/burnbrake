@@ -35,7 +35,7 @@ export default function LiveFirewallLog({
   }, [logs.length]);
 
   return (
-    <section aria-labelledby="live-log-heading" className="space-y-4">
+    <section aria-labelledby="live-log-heading" className="rounded-card border border-hairline bg-surface p-6 space-y-4">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <div className="flex items-center gap-3">
           <h2
@@ -62,7 +62,7 @@ export default function LiveFirewallLog({
         role="log"
         aria-live="polite"
         aria-label="Firewall execution log"
-        className="h-56 overflow-y-auto rounded-card border border-hairline bg-surface p-4 font-mono text-[12px] leading-[20px]"
+        className="h-56 overflow-y-auto rounded-lg border border-hairline bg-paper p-4 font-mono text-[12px] leading-[20px]"
       >
         {logs.length === 0 ? (
           <p className="text-muted">

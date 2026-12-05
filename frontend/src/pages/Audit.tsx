@@ -179,17 +179,24 @@ export default function AuditPage() {
   };
 
   return (
-    <div className="space-y-12">
-      <div className="flex flex-wrap items-center justify-between gap-8">
-        <h1 className="text-[18px] font-semibold leading-[24px] text-ink">Audit</h1>
+    <div className="animate-bb-fade-up space-y-10">
+      <header className="flex flex-wrap items-end justify-between gap-4 border-b border-hairline pb-6">
+        <div className="space-y-1">
+          <h1 className="min-w-0 break-words text-[24px] font-semibold leading-[32px] tracking-[-0.02em] text-ink">
+            Cost audit
+          </h1>
+          <p className="text-[14px] leading-[20px] text-muted">
+            Select an agent node on the topology canvas to tune its policy or run a 3-stage LangGraph autopsy.
+          </p>
+        </div>
         <Link
           to="/report"
-          className="inline-flex items-center gap-2 text-[14px] leading-[20px] text-muted transition-colors hover:text-ink"
+          className="inline-flex min-h-[36px] items-center gap-2 rounded-lg border border-hairline bg-surface px-3.5 py-2 text-[13px] font-medium text-ink transition-colors hover:border-muted"
         >
-          Report
+          Cost reports
           <IconArrowRight />
         </Link>
-      </div>
+      </header>
 
       {/* Canvas + right-hand inspector, one surface, no nested boxes. */}
       <section
@@ -218,7 +225,7 @@ export default function AuditPage() {
                 onClick={onRegister}
                 className="mt-4 inline-flex w-fit items-center gap-2 rounded-lg border border-hairline bg-surface px-3 py-2 text-[14px] font-medium leading-[20px] text-ink transition-colors hover:border-ink"
               >
-                Register Agent
+                Register agent
                 <IconArrowRight />
               </button>
             </div>

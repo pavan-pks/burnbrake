@@ -42,7 +42,7 @@ export default function CallLogTable({ calls }: CallLogTableProps) {
         id="call-log-heading"
         className="text-[18px] font-semibold leading-[24px] text-ink"
       >
-        Call Log
+        Call log
       </h2>
 
       {calls.length === 0 ? (

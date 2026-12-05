@@ -109,7 +109,16 @@ export default function ReportPage() {
     : 0;
 
   return (
-    <div className="space-y-12">
+    <div className="animate-bb-fade-up space-y-10">
+      <header className="space-y-1 border-b border-hairline pb-6">
+        <h1 className="min-w-0 break-words text-[24px] font-semibold leading-[32px] tracking-[-0.02em] text-ink">
+          Cost autopsy report
+        </h1>
+        <p className="text-[14px] leading-[20px] text-muted">
+          Review flagged semantic loops, apply one-click tier fixes, and export savings telemetry.
+        </p>
+      </header>
+
       <div className="flex flex-wrap items-center justify-between gap-8">
         <div
           role="tablist"
@@ -141,7 +150,7 @@ export default function ReportPage() {
           <div className="flex flex-wrap items-center gap-8">
             <div>
               <p className="text-[14px] leading-[20px] text-muted">
-                Recoverable Waste
+                Recoverable waste
               </p>
               <p className="numeric mt-2 font-mono text-[18px] font-semibold leading-[24px] text-ink">
                 {usd(total)}
@@ -152,7 +161,7 @@ export default function ReportPage() {
               <div className="reveal-trigger flex items-center gap-2">
                 <span className="inline-flex items-center gap-2 rounded-lg border border-hairline bg-surface px-4 py-3 text-[14px] font-medium leading-[20px] text-ink">
                   <IconCheck />
-                  Protection Active
+                  Protection active
                 </span>
                 <button
                   type="button"
@@ -169,7 +178,7 @@ export default function ReportPage() {
                 onClick={onApply}
                 className="inline-flex items-center gap-2 rounded-lg bg-signal px-6 py-3 text-[14px] font-medium leading-[20px] text-surface transition-colors hover:bg-signal/90 disabled:bg-hairline disabled:text-muted"
               >
-                Apply Fixes
+                Apply fixes
               </button>
             )}
           </div>
