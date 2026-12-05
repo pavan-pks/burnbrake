@@ -14,8 +14,9 @@ import {
 } from "recharts";
 
 export type WasteChartProps = {
-  loopWasteUsd: number;
-  overspendUsd: number;
+  /** `null` means the stage did not run — not that the waste was zero. */
+  loopWasteUsd: number | null;
+  overspendUsd: number | null;
   className?: string;
 };
 
@@ -39,13 +40,17 @@ export default function WasteChart({
 
   const data: WasteDatum[] = useMemo(
     () => [
-      { label: "Loop Waste", value: loopWasteUsd, color: theme.ink },
-      { label: "Model Overspend", value: overspendUsd, color: theme.signal },
+      { label: "Loop Waste", value: loopWasteUsd ?? 0, color: theme.ink },
+      { label: "Model Overspend", value: overspendUsd ?? 0, color: theme.signal },
     ],
     [loopWasteUsd, overspendUsd, theme.ink, theme.signal],
   );
 
-  const hasWaste = loopWasteUsd > 0 || overspendUsd > 0;
+  // A null stage did not run. That is different from a stage that ran and
+  // found nothing, and the two must not collapse into the same message.
+  const measuredAny = loopWasteUsd !== null || overspendUsd !== null;
+  const measuredAll = loopWasteUsd !== null && overspendUsd !== null;
+  const hasWaste = (loopWasteUsd ?? 0) > 0 || (overspendUsd ?? 0) > 0;
 
   return (
     <section
@@ -62,6 +67,18 @@ export default function WasteChart({
       <div className="mt-6 h-64">
         {!mounted ? (
           <div className="h-full" />
+        ) : !measuredAny ? (
+          <div className="flex h-full items-center">
+            <p className="text-[14px] leading-[20px] text-muted">
+              Not measured — the audit stage did not run.
+            </p>
+          </div>
+        ) : !hasWaste && !measuredAll ? (
+          <div className="flex h-full items-center">
+            <p className="text-[14px] leading-[20px] text-muted">
+              Partial — one stage did not run, so this total is incomplete.
+            </p>
+          </div>
         ) : !hasWaste ? (
           <div className="flex h-full items-center">
             <p className="text-[14px] leading-[20px] text-muted">
