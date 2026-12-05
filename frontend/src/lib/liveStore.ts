@@ -112,6 +112,7 @@ function handleStreamEvent(event: StreamEvent) {
 
       const nextPoint = {
         label: clockFromIso(event.timestamp),
+        cumulative_actual_usd: nextBurn,
         cumulative_spend_usd: nextBurn,
         cumulative_saved_usd: nextSaved,
         cumulative_unprotected_usd: nextUnprotected,

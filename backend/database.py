@@ -19,7 +19,11 @@ def get_workbench_mode() -> bool:
 
 
 def set_workbench_mode(enabled: bool) -> bool:
-    """Toggle Workbench Guardrails mode in memory and persist to Postgres when available."""
+    """
+    Toggle Workbench Guardrails mode in memory and persist to Postgres.
+    When enabled=True, also enables breaker_enabled=TRUE and auto_downgrade=TRUE
+    across all active/known agents so guardrails immediately create a savings gap.
+    """
     global _workbench_enabled
     _workbench_enabled = bool(enabled)
     try:
@@ -34,6 +38,33 @@ def set_workbench_mode(enabled: bool) -> bool:
                     """,
                     (_workbench_enabled,),
                 )
+                if _workbench_enabled:
+                    cur.execute(
+                        """
+                        INSERT INTO agent_policies (
+                            agent_id, run_id, breaker_enabled, auto_downgrade, updated_at
+                        )
+                        SELECT agent_id, 'live', TRUE, TRUE, NOW()
+                        FROM (
+                            SELECT DISTINCT agent_id FROM llm_calls
+                            UNION
+                            SELECT agent_id FROM agent_policies
+                            UNION
+                            SELECT unnest(ARRAY[
+                                'research-bot',
+                                'summary-bot',
+                                'rag-indexer',
+                                'support-triage',
+                                'sql-analyst'
+                            ]) AS agent_id
+                        ) known_agents
+                        ON CONFLICT (agent_id)
+                        DO UPDATE SET
+                            breaker_enabled = TRUE,
+                            auto_downgrade = TRUE,
+                            updated_at = NOW();
+                        """
+                    )
     except Exception:
         pass
     return _workbench_enabled
@@ -217,6 +248,7 @@ def get_analytics() -> dict[str, Any]:
         timeseries.append(
             {
                 "label": label,
+                "cumulative_actual_usd": round(cum_spend, 6),
                 "cumulative_spend_usd": round(cum_spend, 6),
                 "cumulative_saved_usd": round(cum_saved, 6),
                 "cumulative_unprotected_usd": round(cum_unprotected, 6),
@@ -573,7 +605,7 @@ def get_policy(agent_id: str) -> dict[str, Any]:
             "breaker_enabled": True,
             "circuit_tripped": False,
             "circuit_open": False,
-            "auto_downgrade": False,
+            "auto_downgrade": get_workbench_mode(),
             "blocked_calls": 0,
         }
     tripped = bool(row["circuit_tripped"])

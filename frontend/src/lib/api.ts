@@ -804,6 +804,7 @@ export async function saveAgentPolicy(
  */
 export type TelemetryPoint = {
   label: string;
+  cumulative_actual_usd: number;
   cumulative_spend_usd: number;
   cumulative_saved_usd: number;
   cumulative_unprotected_usd: number;
@@ -892,14 +893,21 @@ function normalizeTier(payload: unknown): ModelTier {
 
 function normalizeSeriesPoint(payload: unknown): TelemetryPoint {
   const record = asRecord(payload);
-  const spend = asNumber(record.cumulative_spend_usd);
+  const actual = asNumber(
+    record.cumulative_actual_usd,
+    asNumber(record.cumulative_spend_usd),
+  );
   const saved = asNumber(record.cumulative_saved_usd);
   const callCost = asNumber(record.call_cost_usd);
   return {
     label: asString(record.label),
-    cumulative_spend_usd: spend,
+    cumulative_actual_usd: actual,
+    cumulative_spend_usd: actual,
     cumulative_saved_usd: saved,
-    cumulative_unprotected_usd: asNumber(record.cumulative_unprotected_usd, spend + saved),
+    cumulative_unprotected_usd: asNumber(
+      record.cumulative_unprotected_usd,
+      actual + saved,
+    ),
     call_cost_usd: callCost,
     unprotected_cost_usd: asNumber(record.unprotected_cost_usd, callCost),
     is_blocked: Boolean(record.is_blocked),
@@ -1002,6 +1010,7 @@ export async function deriveAnalytics(
 
     return {
       label: clockLabel(call.timestamp),
+      cumulative_actual_usd: Number(runningSpend.toFixed(6)),
       cumulative_spend_usd: Number(runningSpend.toFixed(6)),
       cumulative_saved_usd: Number(runningSaved.toFixed(6)),
       cumulative_unprotected_usd: Number(runningUnprotected.toFixed(6)),
@@ -1129,7 +1138,10 @@ export async function getAnalytics(
   // The server's series is authoritative for its totals; fall back to summing
   // it only when the summary block is empty.
   const last = series.at(-1);
-  const totalBurn = asNumber(summary.total_spend_usd, last?.cumulative_spend_usd ?? derived.total_burn_usd);
+  const totalBurn = asNumber(
+    summary.total_spend_usd,
+    last?.cumulative_actual_usd ?? last?.cumulative_spend_usd ?? derived.total_burn_usd,
+  );
   const totalSaved = asNumber(summary.total_saved_usd, last?.cumulative_saved_usd ?? (derived.total_saved_usd ?? 0));
   const totalUnprotected = asNumber(
     summary.total_unprotected_usd,

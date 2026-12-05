@@ -38,7 +38,7 @@ export default function BurnPreventedChart({ series }: BurnPreventedChartProps) 
       series.map((point) => ({
         clock: point.label,
         unprotected: point.cumulative_unprotected_usd,
-        actual: point.cumulative_spend_usd,
+        actual: point.cumulative_actual_usd,
         blocked: point.is_blocked,
       })),
     [series],
