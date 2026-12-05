@@ -17,9 +17,11 @@ function Figure({
 }) {
   return (
     <div className="min-w-0">
-      <p className="text-[14px] font-medium leading-[20px] text-muted">{label}</p>
+      <p className="truncate text-[12px] font-medium leading-[16px] text-muted">
+        {label}
+      </p>
       <p
-        className={`numeric mt-2 whitespace-nowrap font-mono text-[16px] font-semibold leading-[24px] sm:text-[18px] ${
+        className={`numeric mt-1.5 whitespace-nowrap font-mono text-[18px] font-semibold leading-[26px] sm:text-[20px] ${
           accent ? "text-signal" : muted ? "text-muted" : "text-ink"
         }`}
       >
@@ -42,19 +44,19 @@ export default function SpendTicker({ analytics }: SpendTickerProps) {
   const pct = analytics?.savings_rate_pct ?? null;
 
   return (
-    <div className="grid grid-cols-2 gap-x-8 gap-y-8 sm:grid-cols-3 lg:grid-cols-5 lg:gap-x-10">
+    <div className="grid grid-cols-2 gap-6 sm:grid-cols-3 lg:grid-cols-5">
       <Figure
-        label="Total Unprotected"
+        label="Total unprotected"
         value={`$${unprotected.toFixed(4)}`}
         muted={!analytics}
       />
       <Figure
-        label="Actual Billed"
+        label="Actual billed"
         value={`$${billed.toFixed(4)}`}
         muted={!analytics}
       />
       <Figure
-        label="Net Money Saved"
+        label="Net money saved"
         value={
           saved === null
             ? "—"
@@ -63,9 +65,9 @@ export default function SpendTicker({ analytics }: SpendTickerProps) {
         accent={(saved ?? 0) > 0}
         muted={saved === null}
       />
-      <Figure label="Total Tokens" value={compact(analytics?.total_tokens ?? 0)} />
+      <Figure label="Total tokens" value={compact(analytics?.total_tokens ?? 0)} />
       <Figure
-        label="Avg Latency"
+        label="Avg latency"
         value={analytics ? `${Math.round(analytics.avg_latency_ms)} ms` : "—"}
         muted={!analytics || analytics.avg_latency_ms === 0}
       />

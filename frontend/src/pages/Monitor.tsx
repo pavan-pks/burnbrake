@@ -111,20 +111,17 @@ export default function MonitorPage() {
 
   return (
     <div className="animate-bb-fade-up space-y-10">
-      {/* Compact Header + Controls */}
-      <div className="flex flex-col gap-6 border-b border-hairline pb-8 xl:flex-row xl:items-end xl:justify-between">
-        <div className="min-w-0 flex-1 space-y-2">
-          <div className="flex flex-wrap items-baseline justify-between gap-2">
-            <h1 className="min-w-0 break-words text-[24px] font-semibold leading-[32px] tracking-[-0.02em] text-ink">
-              Live monitor
-            </h1>
-            <span className="font-mono text-[12px] text-muted">
-              {workbenchEnabled
-                ? "Guardrails enforced (loops, budgets, auto-downgrade)"
-                : "Guardrails bypassed — raw frontier billing"}
-            </span>
-          </div>
-          <SpendTicker analytics={analytics} />
+      {/* Clean Header + Demo Controls */}
+      <header className="flex flex-wrap items-end justify-between gap-4 border-b border-hairline pb-6">
+        <div className="min-w-0 space-y-1">
+          <h1 className="min-w-0 break-words text-[24px] font-semibold leading-[32px] tracking-[-0.02em] text-ink">
+            Live monitor
+          </h1>
+          <p className="text-[14px] leading-[20px] text-muted">
+            {workbenchEnabled
+              ? "Guardrails enforced: loops, budgets, and auto-downgrade active"
+              : "Guardrails bypassed: raw frontier billing"}
+          </p>
         </div>
 
         <div className="flex shrink-0 flex-wrap items-center gap-2">
@@ -187,7 +184,14 @@ export default function MonitorPage() {
             {continuousRunning ? "Stop stream" : "Continuous demo"}
           </button>
         </div>
-      </div>
+      </header>
+
+      <section
+        aria-label="Spend summary"
+        className="rounded-card border border-hairline bg-surface p-6"
+      >
+        <SpendTicker analytics={analytics} />
+      </section>
 
       {actionError && (
         <p
