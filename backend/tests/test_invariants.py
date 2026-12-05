@@ -1,0 +1,334 @@
+import asyncio
+import json
+import math
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+from fastapi.testclient import TestClient
+
+BACKEND_DIR = Path(__file__).resolve().parents[1]
+if str(BACKEND_DIR) not in sys.path:
+    sys.path.insert(0, str(BACKEND_DIR))
+
+import agents.model_router as model_router_mod
+import agents.redundancy_detector as redundancy_mod
+import agents.report_generator as report_mod
+import main as main_mod
+import proxy as proxy_mod
+
+
+class InMemoryFakeDB:
+    """In-memory relational + cosine-vector store for offline invariant testing."""
+
+    def __init__(self) -> None:
+        self.calls: list[dict] = []
+        self.policies: dict[str, dict] = {}
+        self.reports: list[dict] = []
+        self._next_id = 1
+
+    @staticmethod
+    def _cosine(a: list[float], b: list[float]) -> float:
+        dot = sum(x * y for x, y in zip(a, b))
+        na = math.sqrt(sum(x * x for x in a))
+        nb = math.sqrt(sum(y * y for y in b))
+        if na == 0.0 or nb == 0.0:
+            return 0.0
+        return dot / (na * nb)
+
+    def insert_call(self, call_data: dict) -> int:
+        cid = self._next_id
+        self._next_id += 1
+        row = {
+            "id": cid,
+            "run_id": call_data.get("run_id") or "live",
+            "agent_id": call_data["agent_id"],
+            "task_id": call_data.get("task_id") or "",
+            "prompt": call_data["prompt"],
+            "response": call_data.get("response") or "",
+            "model": call_data["model"],
+            "requested_model": call_data.get("requested_model") or call_data["model"],
+            "served_model": call_data.get("served_model") or call_data["model"],
+            "pricing_simulated": bool(call_data.get("pricing_simulated", True)),
+            "tokens_in": int(call_data.get("tokens_in", 0)),
+            "tokens_out": int(call_data.get("tokens_out", 0)),
+            "cost_usd": float(call_data.get("cost_usd", 0.0)),
+            "saved_usd": float(call_data.get("saved_usd", 0.0)),
+            "is_blocked": bool(call_data.get("is_blocked", False)),
+            "latency_ms": int(call_data.get("latency_ms", 0)),
+            "embedding": call_data.get("embedding"),
+            "timestamp": call_data.get("timestamp") or "2026-12-05T12:00:00+00:00",
+        }
+        self.calls.append(row)
+        return cid
+
+    def get_policy(self, agent_id: str) -> dict:
+        if agent_id not in self.policies:
+            return {
+                "agent_id": agent_id,
+                "run_id": "live",
+                "is_paused": False,
+                "budget_limit_usd": 1.0,
+                "rate_limit_rpm": 30,
+                "breaker_enabled": True,
+                "circuit_tripped": False,
+                "circuit_open": False,
+                "auto_downgrade": False,
+                "blocked_calls": 0,
+            }
+        return dict(self.policies[agent_id])
+
+    def upsert_policy(
+        self,
+        agent_id: str,
+        is_paused: bool,
+        budget_limit_usd: float,
+        rate_limit_rpm: int,
+        breaker_enabled: bool,
+        circuit_tripped,
+        auto_downgrade: bool,
+        run_id: str = "live",
+    ) -> dict:
+        existing = self.get_policy(agent_id)
+        tripped = True if existing["circuit_tripped"] else bool(circuit_tripped)
+        self.policies[agent_id] = {
+            "agent_id": agent_id,
+            "run_id": run_id,
+            "is_paused": bool(is_paused),
+            "budget_limit_usd": float(budget_limit_usd),
+            "rate_limit_rpm": int(rate_limit_rpm),
+            "breaker_enabled": bool(breaker_enabled),
+            "circuit_tripped": tripped,
+            "circuit_open": tripped,
+            "auto_downgrade": bool(auto_downgrade),
+            "blocked_calls": existing["blocked_calls"],
+        }
+        return dict(self.policies[agent_id])
+
+    def trip_circuit_policy(self, agent_id: str, run_id: str = "live") -> None:
+        p = self.get_policy(agent_id)
+        p["circuit_tripped"] = True
+        p["circuit_open"] = True
+        p["run_id"] = run_id
+        self.policies[agent_id] = p
+
+    def reset_policy(self, agent_id: str, run_id: str = "live") -> None:
+        p = self.get_policy(agent_id)
+        p["is_paused"] = False
+        p["auto_downgrade"] = False
+        p["circuit_tripped"] = False
+        p["circuit_open"] = False
+        p["run_id"] = run_id
+        self.policies[agent_id] = p
+
+    def apply_fix_policy(self, agent_id: str, run_id: str = "live") -> None:
+        p = self.get_policy(agent_id)
+        p["auto_downgrade"] = True
+        p["circuit_tripped"] = False
+        p["circuit_open"] = False
+        p["run_id"] = run_id
+        self.policies[agent_id] = p
+
+    def increment_blocked_calls(self, agent_id: str, run_id: str = "live") -> None:
+        p = self.get_policy(agent_id)
+        p["blocked_calls"] += 1
+        p["run_id"] = run_id
+        self.policies[agent_id] = p
+
+    def get_agent_spend(self, agent_id: str) -> float:
+        return sum(c["cost_usd"] for c in self.calls if c["agent_id"] == agent_id)
+
+    def count_calls_last_minute(self, agent_id: str, reference_timestamp=None) -> int:
+        return sum(
+            1
+            for c in self.calls
+            if c["agent_id"] == agent_id and not c["is_blocked"]
+        )
+
+    def count_recent_similar_calls(
+        self, agent_id: str, embedding: list[float], minutes: int = 5, reference_timestamp=None
+    ) -> int:
+        if not embedding:
+            return 0
+        cnt = 0
+        for c in self.calls:
+            if c["agent_id"] == agent_id and not c["is_blocked"] and c["embedding"]:
+                if self._cosine(c["embedding"], embedding) > 0.92:
+                    cnt += 1
+        return cnt
+
+    def get_redundant_pairs(self, agent_id: str, lookback_hours: int = 24) -> list[dict]:
+        agent_calls = [
+            c
+            for c in self.calls
+            if c["agent_id"] == agent_id and not c["is_blocked"] and c["embedding"]
+        ]
+        best_by_b: dict[int, dict] = {}
+        for i in range(len(agent_calls)):
+            for j in range(i + 1, len(agent_calls)):
+                a, b = agent_calls[i], agent_calls[j]
+                sim = self._cosine(a["embedding"], b["embedding"])
+                if sim > 0.92:
+                    prev = best_by_b.get(b["id"])
+                    if prev is None or sim > prev["similarity_score"]:
+                        best_by_b[b["id"]] = {
+                            "call_id_1": a["id"],
+                            "call_id_2": b["id"],
+                            "similarity_score": round(sim, 4),
+                            "wasted_usd": b["cost_usd"],
+                        }
+        return list(best_by_b.values())
+
+    def get_calls_for_agent(self, agent_id: str, lookback_hours: int = 24) -> list[dict]:
+        return [c for c in reversed(self.calls) if c["agent_id"] == agent_id]
+
+    def save_report(self, agent_id: str, markdown: str, total_waste_usd: float, total_overspend_usd: float, grand_total_usd: float, run_id: str = "live") -> int:
+        self.reports.append(
+            {
+                "id": len(self.reports) + 1,
+                "run_id": run_id,
+                "agent_id": agent_id,
+                "markdown": markdown,
+                "total_waste_usd": total_waste_usd,
+                "total_overspend_usd": total_overspend_usd,
+                "grand_total_usd": grand_total_usd,
+            }
+        )
+        return len(self.reports)
+
+    def reset_demo_data(self) -> None:
+        self.calls = [c for c in self.calls if c["run_id"] == "live"]
+        self.reports = [r for r in self.reports if r["run_id"] == "live"]
+        self.policies = {k: v for k, v in self.policies.items() if v["run_id"] == "live"}
+
+
+@pytest.fixture
+def fake_db(monkeypatch):
+    db = InMemoryFakeDB()
+    monkeypatch.setattr(main_mod, "init_db", lambda: None)
+    monkeypatch.setattr(main_mod, "upsert_policy", db.upsert_policy)
+    monkeypatch.setattr(main_mod, "reset_policy", db.reset_policy)
+    monkeypatch.setattr(main_mod, "apply_fix_policy", db.apply_fix_policy)
+    monkeypatch.setattr(main_mod, "reset_demo_data", db.reset_demo_data)
+
+    monkeypatch.setattr(proxy_mod, "insert_call", db.insert_call)
+    monkeypatch.setattr(proxy_mod, "get_policy", db.get_policy)
+    monkeypatch.setattr(proxy_mod, "trip_circuit_policy", db.trip_circuit_policy)
+    monkeypatch.setattr(proxy_mod, "increment_blocked_calls", db.increment_blocked_calls)
+    monkeypatch.setattr(proxy_mod, "get_agent_spend", db.get_agent_spend)
+    monkeypatch.setattr(proxy_mod, "count_calls_last_minute", db.count_calls_last_minute)
+    monkeypatch.setattr(proxy_mod, "count_recent_similar_calls", db.count_recent_similar_calls)
+
+    monkeypatch.setattr(redundancy_mod, "get_redundant_pairs", db.get_redundant_pairs)
+    monkeypatch.setattr(redundancy_mod, "get_calls_for_agent", db.get_calls_for_agent)
+    monkeypatch.setattr(model_router_mod, "get_calls_for_agent", db.get_calls_for_agent)
+    monkeypatch.setattr(report_mod, "save_report", db.save_report)
+    return db
+
+
+def test_5_in_5m_circuit_breaker_allows_3_and_blocks_2(fake_db):
+    from victim_agent import run_victim_simulation
+
+    result = asyncio.run(run_victim_simulation(speed="Instant"))
+    assert result["status"] == "completed"
+    assert result["run_id"].startswith("demo-")
+    # 5 summary-bot allowed + 3 research-bot allowed = 8 allowed; 2 research-bot blocked
+    assert result["allowed"] == 8
+    assert result["blocked"] == 2
+    assert result["failed"] == 0
+    assert fake_db.get_policy("research-bot")["circuit_tripped"] is True
+
+
+def test_policy_roundtrip_never_clears_circuit_tripped(fake_db):
+    fake_db.trip_circuit_policy("research-bot")
+    with TestClient(main_mod.app) as client:
+        res = client.put(
+            "/api/policies/research-bot",
+            json={
+                "is_paused": False,
+                "budget_limit_usd": 2.5,
+                "rate_limit_rpm": 20,
+                "breaker_enabled": True,
+                "circuit_tripped": False,
+                "auto_downgrade": True,
+            },
+        )
+        assert res.status_code == 200
+        data = res.json()
+        assert data["circuit_tripped"] is True
+        assert data["budget_limit_usd"] == 2.5
+        assert data["auto_downgrade"] is True
+
+        # Only explicit reset clears circuit_tripped
+        reset_res = client.post("/api/policies/research-bot/reset")
+        assert reset_res.status_code == 200
+        assert fake_db.get_policy("research-bot")["circuit_tripped"] is False
+
+
+def test_audit_recoverable_usd_never_exceeds_total_spend(fake_db, monkeypatch):
+    from victim_agent import run_victim_simulation
+
+    asyncio.run(run_victim_simulation(speed="Instant"))
+
+    def fake_completion(**kwargs):
+        prompt = kwargs["messages"][0]["content"]
+        if "Rate the reasoning complexity" in prompt:
+            # Mark all candidate calls as complexity 1 (trivial)
+            payload_start = prompt.find("[")
+            items = json.loads(prompt[payload_start:])
+            scored = [{"call_id": it["call_id"], "complexity": 1} for it in items]
+            return SimpleNamespace(
+                choices=[SimpleNamespace(message=SimpleNamespace(content=json.dumps(scored)))]
+            )
+        return SimpleNamespace(
+            choices=[SimpleNamespace(message=SimpleNamespace(content="# Autopsy Report"))]
+        )
+
+    monkeypatch.setattr(model_router_mod.litellm, "completion", fake_completion)
+    monkeypatch.setattr(report_mod.litellm, "completion", fake_completion)
+
+    with TestClient(main_mod.app) as client:
+        audit_res = client.post("/api/audit", json={"agent_id": "research-bot", "lookback_hours": 24})
+        assert audit_res.status_code == 200
+        body = audit_res.json()
+        total_spend = fake_db.get_agent_spend("research-bot")
+        recoverable = body["report_output"]["grand_total_usd"]
+        assert recoverable <= total_spend
+        # Duplicate-flagged calls (2nd & 3rd) must not also be counted in router_output
+        dup_ids = {f["call_id_2"] for f in body["redundancy_output"]["flags"]}
+        router_ids = {f["call_id"] for f in body["router_output"]["flags"]}
+        assert dup_ids.isdisjoint(router_ids)
+
+
+def test_demo_reset_isolates_live_runs_and_enforces_operator_key(fake_db, monkeypatch):
+    fake_db.insert_call(
+        {
+            "run_id": "live",
+            "agent_id": "prod-agent",
+            "prompt": "hello",
+            "model": "gpt-4o",
+            "cost_usd": 0.01,
+        }
+    )
+    fake_db.insert_call(
+        {
+            "run_id": "demo-12345678",
+            "agent_id": "research-bot",
+            "prompt": "loop",
+            "model": "gpt-4o",
+            "cost_usd": 0.01,
+        }
+    )
+
+    monkeypatch.setenv("OPERATOR_API_KEY", "super-secret-op-key")
+    with TestClient(main_mod.app) as client:
+        unauth = client.post("/api/demo/reset")
+        assert unauth.status_code == 401
+
+        auth = client.post(
+            "/api/demo/reset", headers={"X-Operator-Key": "super-secret-op-key"}
+        )
+        assert auth.status_code == 200
+        assert len(fake_db.calls) == 1
+        assert fake_db.calls[0]["run_id"] == "live"

@@ -2,11 +2,15 @@ CREATE EXTENSION IF NOT EXISTS vector;
 
 CREATE TABLE IF NOT EXISTS llm_calls (
   id SERIAL PRIMARY KEY,
+  run_id TEXT DEFAULT 'live',
   agent_id VARCHAR NOT NULL,
   task_id VARCHAR,
   prompt TEXT NOT NULL,
   response TEXT,
   model VARCHAR NOT NULL,
+  requested_model VARCHAR,
+  served_model VARCHAR,
+  pricing_simulated BOOLEAN DEFAULT TRUE,
   tokens_in INTEGER DEFAULT 0,
   tokens_out INTEGER DEFAULT 0,
   cost_usd FLOAT DEFAULT 0.0,
@@ -17,6 +21,10 @@ CREATE TABLE IF NOT EXISTS llm_calls (
   timestamp TIMESTAMPTZ DEFAULT NOW()
 );
 
+ALTER TABLE llm_calls ADD COLUMN IF NOT EXISTS run_id TEXT DEFAULT 'live';
+ALTER TABLE llm_calls ADD COLUMN IF NOT EXISTS requested_model VARCHAR;
+ALTER TABLE llm_calls ADD COLUMN IF NOT EXISTS served_model VARCHAR;
+ALTER TABLE llm_calls ADD COLUMN IF NOT EXISTS pricing_simulated BOOLEAN DEFAULT TRUE;
 ALTER TABLE llm_calls ADD COLUMN IF NOT EXISTS saved_usd FLOAT DEFAULT 0.0;
 ALTER TABLE llm_calls ADD COLUMN IF NOT EXISTS is_blocked BOOLEAN DEFAULT FALSE;
 
@@ -25,7 +33,10 @@ CREATE INDEX IF NOT EXISTS llm_calls_embedding_idx
 
 CREATE TABLE IF NOT EXISTS agent_policies (
   agent_id VARCHAR PRIMARY KEY,
+  run_id TEXT DEFAULT 'live',
   circuit_open BOOLEAN DEFAULT FALSE,
+  circuit_tripped BOOLEAN DEFAULT FALSE,
+  breaker_enabled BOOLEAN DEFAULT TRUE,
   auto_downgrade BOOLEAN DEFAULT FALSE,
   is_paused BOOLEAN DEFAULT FALSE,
   budget_limit_usd FLOAT DEFAULT 1.0,
@@ -34,6 +45,9 @@ CREATE TABLE IF NOT EXISTS agent_policies (
   updated_at TIMESTAMPTZ DEFAULT NOW()
 );
 
+ALTER TABLE agent_policies ADD COLUMN IF NOT EXISTS run_id TEXT DEFAULT 'live';
+ALTER TABLE agent_policies ADD COLUMN IF NOT EXISTS circuit_tripped BOOLEAN DEFAULT FALSE;
+ALTER TABLE agent_policies ADD COLUMN IF NOT EXISTS breaker_enabled BOOLEAN DEFAULT TRUE;
 ALTER TABLE agent_policies ADD COLUMN IF NOT EXISTS is_paused BOOLEAN DEFAULT FALSE;
 ALTER TABLE agent_policies ADD COLUMN IF NOT EXISTS budget_limit_usd FLOAT DEFAULT 1.0;
 ALTER TABLE agent_policies ADD COLUMN IF NOT EXISTS rate_limit_rpm INTEGER DEFAULT 30;
@@ -41,6 +55,7 @@ ALTER TABLE agent_policies ADD COLUMN IF NOT EXISTS blocked_calls INTEGER DEFAUL
 
 CREATE TABLE IF NOT EXISTS reports (
   id SERIAL PRIMARY KEY,
+  run_id TEXT DEFAULT 'live',
   agent_id VARCHAR NOT NULL,
   markdown TEXT NOT NULL,
   total_waste_usd FLOAT DEFAULT 0.0,
@@ -48,3 +63,5 @@ CREATE TABLE IF NOT EXISTS reports (
   grand_total_usd FLOAT DEFAULT 0.0,
   created_at TIMESTAMPTZ DEFAULT NOW()
 );
+
+ALTER TABLE reports ADD COLUMN IF NOT EXISTS run_id TEXT DEFAULT 'live';
