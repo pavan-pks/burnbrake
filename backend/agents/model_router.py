@@ -37,7 +37,19 @@ def model_router_node(state: BurnBrakeState) -> dict[str, Any]:
     """
     try:
         calls = get_calls_for_agent(state.agent_id, state.lookback_hours)
-        expensive_calls = [c for c in calls if _is_expensive_model(c.get("model", ""))]
+        duplicate_ids: set[int] = set()
+        if state.redundancy_output and state.redundancy_output.flags:
+            for f in state.redundancy_output.flags:
+                if f.call_id_1 != f.call_id_2:
+                    duplicate_ids.add(int(f.call_id_2))
+
+        expensive_calls = [
+            c
+            for c in calls
+            if not c.get("is_blocked")
+            and int(c["id"]) not in duplicate_ids
+            and _is_expensive_model(c.get("model", ""))
+        ]
 
         if not expensive_calls:
             return {
@@ -107,9 +119,20 @@ def model_router_node(state: BurnBrakeState) -> dict[str, Any]:
                     )
                 )
 
+        total_agent_spend = sum(
+            float(c.get("cost_usd") or 0.0) for c in calls if not c.get("is_blocked")
+        )
+        already_claimed_waste = (
+            float(state.redundancy_output.total_waste_usd)
+            if state.redundancy_output
+            else 0.0
+        )
+        max_remaining = max(0.0, total_agent_spend - already_claimed_waste)
+        clamped_overspend = min(total_overspend, max_remaining)
+
         output = ModelRouterOutput(
             flags=flags,
-            total_overspend_usd=round(total_overspend, 6),
+            total_overspend_usd=round(clamped_overspend, 6),
         )
         return {"router_output": output, "node_error": None}
     except Exception as exc:

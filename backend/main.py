@@ -3,10 +3,11 @@ import os
 os.environ.setdefault("LITELLM_LOCAL_MODEL_COST_MAP", "True")
 
 from contextlib import asynccontextmanager
+from typing import Literal, Optional
 
 import litellm
 from dotenv import load_dotenv
-from fastapi import BackgroundTasks, FastAPI, HTTPException, Query
+from fastapi import BackgroundTasks, Body, Depends, FastAPI, Header, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
@@ -58,16 +59,29 @@ app.add_middleware(
 app.include_router(proxy_router)
 
 
+def require_operator_key(
+    x_operator_key: Optional[str] = Header(default=None, alias="X-Operator-Key")
+) -> None:
+    expected = os.getenv("OPERATOR_API_KEY", "").strip()
+    if expected and x_operator_key != expected:
+        raise HTTPException(status_code=401, detail="Invalid or missing X-Operator-Key")
+
+
 class AuditRequest(BaseModel):
     agent_id: str
     lookback_hours: int = 24
+
+
+class DemoTriggerRequest(BaseModel):
+    speed: Literal["1x", "120x", "Instant"] = "Instant"
 
 
 class PolicyUpdateRequest(BaseModel):
     is_paused: bool = False
     budget_limit_usd: float = 1.0
     rate_limit_rpm: int = 30
-    circuit_open: bool = False
+    breaker_enabled: bool = True
+    circuit_tripped: Optional[bool] = None
     auto_downgrade: bool = False
 
 
@@ -96,16 +110,15 @@ def api_analytics():
     return get_analytics()
 
 
-@app.post("/api/demo/trigger")
-async def api_demo_trigger(background_tasks: BackgroundTasks):
-    base_url = os.getenv(
-        "DEMO_TARGET_URL", f"http://127.0.0.1:{os.getenv('PORT', '8000')}"
-    )
-    background_tasks.add_task(run_victim_simulation, base_url)
-    return {"status": "started"}
+@app.post("/api/demo/trigger", dependencies=[Depends(require_operator_key)])
+async def api_demo_trigger(
+    body: Optional[DemoTriggerRequest] = Body(default=None),
+):
+    speed = body.speed if body else "Instant"
+    return await run_victim_simulation(speed=speed)
 
 
-@app.post("/api/demo/reset")
+@app.post("/api/demo/reset", dependencies=[Depends(require_operator_key)])
 def api_demo_reset():
     reset_demo_data()
     return {"status": "reset"}
@@ -123,10 +136,19 @@ def api_audit(body: AuditRequest):
     router_out = result.get("router_output")
     report_out = result.get("report_output")
 
+    r_dump = redundancy_out.model_dump() if redundancy_out else {"error": None}
+    m_dump = router_out.model_dump() if router_out else {"error": None}
+    rep_dump = report_out.model_dump() if report_out else {"error": None}
+
     return {
-        "redundancy_output": redundancy_out.model_dump() if redundancy_out else {},
-        "router_output": router_out.model_dump() if router_out else {},
-        "report_output": report_out.model_dump() if report_out else {},
+        "redundancy_output": r_dump,
+        "router_output": m_dump,
+        "report_output": rep_dump,
+        "errors": {
+            "redundancy_detector": r_dump.get("error"),
+            "model_router": m_dump.get("error"),
+            "report_generator": rep_dump.get("error"),
+        },
     }
 
 
@@ -141,26 +163,27 @@ def api_get_report(agent_id: str):
     return report
 
 
-@app.put("/api/policies/{agent_id}")
+@app.put("/api/policies/{agent_id}", dependencies=[Depends(require_operator_key)])
 def api_put_policy(agent_id: str, body: PolicyUpdateRequest):
     updated = upsert_policy(
         agent_id=agent_id,
         is_paused=body.is_paused,
         budget_limit_usd=body.budget_limit_usd,
         rate_limit_rpm=body.rate_limit_rpm,
-        circuit_open=body.circuit_open,
+        breaker_enabled=body.breaker_enabled,
+        circuit_tripped=body.circuit_tripped,
         auto_downgrade=body.auto_downgrade,
     )
     return {"status": "updated", **updated}
 
 
-@app.post("/api/policies/{agent_id}/apply")
+@app.post("/api/policies/{agent_id}/apply", dependencies=[Depends(require_operator_key)])
 def api_apply_policy(agent_id: str):
     apply_fix_policy(agent_id)
     return {"status": "applied", "agent_id": agent_id}
 
 
-@app.post("/api/policies/{agent_id}/reset")
+@app.post("/api/policies/{agent_id}/reset", dependencies=[Depends(require_operator_key)])
 def api_reset_policy(agent_id: str):
     reset_policy(agent_id)
     return {"status": "reset", "agent_id": agent_id}

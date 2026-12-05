@@ -1,6 +1,7 @@
+import threading
 import time
 import uuid
-from typing import Any, Optional
+from typing import Any, Awaitable, Callable, Optional
 
 import litellm
 from fastapi import APIRouter, BackgroundTasks, Header
@@ -25,6 +26,53 @@ router = APIRouter()
 CHEAP_KEYWORDS = ("mini", "flash", "lite")
 
 
+class _ReservationTracker:
+    """Thread-safe in-flight budget and RPM reservation tracker."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._reserved_spend: dict[str, float] = {}
+        self._in_flight_calls: dict[str, int] = {}
+
+    def try_reserve(
+        self,
+        agent_id: str,
+        current_db_spend: float,
+        budget_limit: float,
+        current_db_rpm: int,
+        rate_limit_rpm: int,
+        reserved_cost: float,
+    ) -> Optional[str]:
+        with self._lock:
+            in_flight_spend = self._reserved_spend.get(agent_id, 0.0)
+            in_flight_cnt = self._in_flight_calls.get(agent_id, 0)
+
+            if (current_db_spend + in_flight_spend) >= budget_limit:
+                return "Agent budget cap exceeded"
+            if (current_db_rpm + in_flight_cnt) >= rate_limit_rpm:
+                return "Rate limit exceeded (RPM)"
+
+            self._reserved_spend[agent_id] = in_flight_spend + reserved_cost
+            self._in_flight_calls[agent_id] = in_flight_cnt + 1
+            return None
+
+    def release(self, agent_id: str, reserved_cost: float) -> None:
+        with self._lock:
+            new_spend = max(0.0, self._reserved_spend.get(agent_id, 0.0) - reserved_cost)
+            new_cnt = max(0, self._in_flight_calls.get(agent_id, 0) - 1)
+            if new_spend == 0.0:
+                self._reserved_spend.pop(agent_id, None)
+            else:
+                self._reserved_spend[agent_id] = new_spend
+            if new_cnt == 0:
+                self._in_flight_calls.pop(agent_id, None)
+            else:
+                self._in_flight_calls[agent_id] = new_cnt
+
+
+_reservations = _ReservationTracker()
+
+
 class ChatMessage(BaseModel):
     role: str
     content: str
@@ -41,7 +89,8 @@ def _is_cheap_model(model_name: str) -> bool:
     return any(kw in lowered for kw in CHEAP_KEYWORDS)
 
 
-def _compute_simulated_cost(model_name: str, tokens_in: int, tokens_out: int) -> float:
+def compute_simulated_cost(model_name: str, tokens_in: int, tokens_out: int) -> float:
+    """Compute simulated USD cost for a model tier (pricing_simulated=True)."""
     if _is_cheap_model(model_name):
         return (tokens_in * 0.15 / 1_000_000.0) + (tokens_out * 0.60 / 1_000_000.0)
     return (tokens_in * 2.50 / 1_000_000.0) + (tokens_out * 10.00 / 1_000_000.0)
@@ -54,24 +103,29 @@ def _extract_prompt_text(messages: list[ChatMessage]) -> str:
 
 
 def _log_blocked_call(
+    run_id: str,
     agent_id: str,
     task_id: str,
     prompt_text: str,
     requested_model: str,
     saved_usd: float,
     latency_ms: int,
-    demo_timestamp: Optional[str],
+    timestamp: Optional[str],
 ) -> None:
-    """Background task: increment blocked_calls and log blocked call for analytics."""
+    """Persist blocked call and increment blocked_calls counter."""
     try:
-        increment_blocked_calls(agent_id)
+        increment_blocked_calls(agent_id, run_id=run_id)
         insert_call(
             {
+                "run_id": run_id,
                 "agent_id": agent_id,
                 "task_id": task_id,
                 "prompt": prompt_text,
                 "response": "[BLOCKED BY BURNBRAKE]",
                 "model": requested_model,
+                "requested_model": requested_model,
+                "served_model": "burnbrake-gateway-block",
+                "pricing_simulated": True,
                 "tokens_in": 0,
                 "tokens_out": 0,
                 "cost_usd": 0.0,
@@ -79,7 +133,7 @@ def _log_blocked_call(
                 "is_blocked": True,
                 "latency_ms": latency_ms,
                 "embedding": None,
-                "timestamp": demo_timestamp,
+                "timestamp": timestamp,
             }
         )
     except Exception:
@@ -87,28 +141,37 @@ def _log_blocked_call(
 
 
 def _log_and_check_circuit(
+    run_id: str,
     agent_id: str,
     task_id: str,
     prompt_text: str,
     response_text: str,
     effective_model: str,
+    requested_model: str,
+    served_model: str,
     tokens_in: int,
     tokens_out: int,
     cost_usd: float,
     saved_usd: float,
     latency_ms: int,
-    demo_timestamp: Optional[str],
+    breaker_enabled: bool,
+    timestamp: Optional[str],
+    embedding_override: Optional[list[float]] = None,
 ) -> None:
-    """Background task: embed prompt, persist call, and auto-trip circuit breaker at >= 3 repeats."""
+    """Embed prompt, persist call, and trip circuit breaker at >= 3 similar calls in 5 minutes."""
     try:
-        embedding = get_embedding(prompt_text)
+        embedding = embedding_override if embedding_override is not None else get_embedding(prompt_text)
         insert_call(
             {
+                "run_id": run_id,
                 "agent_id": agent_id,
                 "task_id": task_id,
                 "prompt": prompt_text,
                 "response": response_text,
                 "model": effective_model,
+                "requested_model": requested_model,
+                "served_model": served_model,
+                "pricing_simulated": True,
                 "tokens_in": tokens_in,
                 "tokens_out": tokens_out,
                 "cost_usd": cost_usd,
@@ -116,15 +179,217 @@ def _log_and_check_circuit(
                 "is_blocked": False,
                 "latency_ms": latency_ms,
                 "embedding": embedding,
-                "timestamp": demo_timestamp,
+                "timestamp": timestamp,
             }
         )
-        similar_count = count_recent_similar_calls(agent_id, embedding, minutes=5)
-        if similar_count >= 3:
-            trip_circuit_policy(agent_id)
+        if breaker_enabled:
+            similar_count = count_recent_similar_calls(
+                agent_id, embedding, minutes=5, reference_timestamp=timestamp
+            )
+            if similar_count >= 3:
+                trip_circuit_policy(agent_id, run_id=run_id)
     except Exception:
-        # Never crash background logging
         pass
+
+
+async def _default_litellm_provider(
+    litellm_messages: list[dict[str, str]], max_tokens: Optional[int]
+) -> dict[str, Any]:
+    completion_kwargs: dict[str, Any] = {
+        "model": "gemini/gemini-3.5-flash-lite",
+        "messages": litellm_messages,
+        "num_retries": 1,
+    }
+    if max_tokens is not None:
+        completion_kwargs["max_tokens"] = max_tokens
+
+    response = await litellm.acompletion(**completion_kwargs)
+    content = ""
+    if getattr(response, "choices", None):
+        content = response.choices[0].message.content or ""
+    usage = getattr(response, "usage", None)
+    return {
+        "content": content,
+        "tokens_in": int(getattr(usage, "prompt_tokens", 0) or 0),
+        "tokens_out": int(getattr(usage, "completion_tokens", 0) or 0),
+        "served_model": "gemini/gemini-3.5-flash-lite",
+    }
+
+
+async def evaluate_policy_and_dispatch(
+    body: ChatCompletionRequest,
+    agent_id: str,
+    task_id: str,
+    run_id: str = "live",
+    timestamp: Optional[str] = None,
+    latency_override_ms: Optional[int] = None,
+    background_tasks: Optional[BackgroundTasks] = None,
+    provider_fn: Optional[
+        Callable[[list[dict[str, str]], Optional[int]], Awaitable[dict[str, Any]]]
+    ] = None,
+    embedding_override: Optional[list[float]] = None,
+) -> tuple[int, dict[str, Any], dict[str, Any]]:
+    """
+    Core gateway policy evaluator with pre-dispatch reservation and post-dispatch settlement.
+    Returns (status_code, response_json, outcome_meta).
+    """
+    prompt_text = _extract_prompt_text(body.messages)
+    est_tokens_in = max(10, len(prompt_text.split()))
+    est_avoided_cost = max(0.0001, compute_simulated_cost(body.model, est_tokens_in, 40))
+    blocked_latency = 14
+
+    policy = get_policy(agent_id)
+    if policy.get("is_paused"):
+        if background_tasks is not None:
+            background_tasks.add_task(
+                _log_blocked_call,
+                run_id, agent_id, task_id, prompt_text, body.model,
+                est_avoided_cost, blocked_latency, timestamp,
+            )
+        else:
+            _log_blocked_call(
+                run_id, agent_id, task_id, prompt_text, body.model,
+                est_avoided_cost, blocked_latency, timestamp,
+            )
+        return (
+            429,
+            {"error": "Agent service paused by operator"},
+            {"outcome": "blocked", "reason": "paused"},
+        )
+
+    if policy.get("circuit_tripped") or policy.get("circuit_open"):
+        if background_tasks is not None:
+            background_tasks.add_task(
+                _log_blocked_call,
+                run_id, agent_id, task_id, prompt_text, body.model,
+                est_avoided_cost, blocked_latency, timestamp,
+            )
+        else:
+            _log_blocked_call(
+                run_id, agent_id, task_id, prompt_text, body.model,
+                est_avoided_cost, blocked_latency, timestamp,
+            )
+        return (
+            429,
+            {"error": "BurnBrake Circuit Breaker: Runaway loop halted for this agent."},
+            {"outcome": "blocked", "reason": "circuit_tripped"},
+        )
+
+    downgraded = bool(policy.get("auto_downgrade")) and not _is_cheap_model(body.model)
+    effective_model = "gemini-3.5-flash-lite" if policy.get("auto_downgrade") else body.model
+    reserved_cost = compute_simulated_cost(effective_model, est_tokens_in, body.max_tokens or 256)
+    budget_limit = float(policy.get("budget_limit_usd", 1.0))
+    rate_limit_rpm = int(policy.get("rate_limit_rpm", 30))
+
+    rejection = _reservations.try_reserve(
+        agent_id=agent_id,
+        current_db_spend=get_agent_spend(agent_id),
+        budget_limit=budget_limit,
+        current_db_rpm=count_calls_last_minute(agent_id, reference_timestamp=timestamp),
+        rate_limit_rpm=rate_limit_rpm,
+        reserved_cost=reserved_cost,
+    )
+    if rejection is not None:
+        if background_tasks is not None:
+            background_tasks.add_task(
+                _log_blocked_call,
+                run_id, agent_id, task_id, prompt_text, body.model,
+                est_avoided_cost, blocked_latency, timestamp,
+            )
+        else:
+            _log_blocked_call(
+                run_id, agent_id, task_id, prompt_text, body.model,
+                est_avoided_cost, blocked_latency, timestamp,
+            )
+        return 429, {"error": rejection}, {"outcome": "blocked", "reason": rejection}
+
+    litellm_messages = [{"role": m.role, "content": m.content} for m in body.messages]
+    if not litellm_messages:
+        litellm_messages = [{"role": "user", "content": "Hello"}]
+
+    dispatcher = provider_fn or _default_litellm_provider
+    start_ns = time.perf_counter_ns()
+    try:
+        provider_result = await dispatcher(litellm_messages, body.max_tokens)
+    finally:
+        _reservations.release(agent_id, reserved_cost)
+
+    measured_latency_ms = int((time.perf_counter_ns() - start_ns) / 1_000_000)
+    latency_ms = int(latency_override_ms) if latency_override_ms is not None else measured_latency_ms
+
+    assistant_content = str(provider_result.get("content") or "")
+    tokens_in = int(provider_result.get("tokens_in") or 0)
+    tokens_out = int(provider_result.get("tokens_out") or 0)
+    if tokens_in == 0 and prompt_text:
+        tokens_in = max(1, len(prompt_text.split()))
+    if tokens_out == 0 and assistant_content:
+        tokens_out = max(1, len(assistant_content.split()))
+
+    served_model = str(provider_result.get("served_model") or "gemini/gemini-3.5-flash-lite")
+    cost_usd = compute_simulated_cost(effective_model, tokens_in, tokens_out)
+    requested_cost = compute_simulated_cost(body.model, tokens_in, tokens_out)
+    saved_usd = max(0.0, requested_cost - cost_usd) if effective_model != body.model else 0.0
+    breaker_enabled = bool(policy.get("breaker_enabled", True))
+
+    if background_tasks is not None:
+        background_tasks.add_task(
+            _log_and_check_circuit,
+            run_id=run_id,
+            agent_id=agent_id,
+            task_id=task_id,
+            prompt_text=prompt_text,
+            response_text=assistant_content,
+            effective_model=effective_model,
+            requested_model=body.model,
+            served_model=served_model,
+            tokens_in=tokens_in,
+            tokens_out=tokens_out,
+            cost_usd=round(cost_usd, 8),
+            saved_usd=round(saved_usd, 8),
+            latency_ms=latency_ms,
+            breaker_enabled=breaker_enabled,
+            timestamp=timestamp,
+            embedding_override=embedding_override,
+        )
+    else:
+        _log_and_check_circuit(
+            run_id=run_id,
+            agent_id=agent_id,
+            task_id=task_id,
+            prompt_text=prompt_text,
+            response_text=assistant_content,
+            effective_model=effective_model,
+            requested_model=body.model,
+            served_model=served_model,
+            tokens_in=tokens_in,
+            tokens_out=tokens_out,
+            cost_usd=round(cost_usd, 8),
+            saved_usd=round(saved_usd, 8),
+            latency_ms=latency_ms,
+            breaker_enabled=breaker_enabled,
+            timestamp=timestamp,
+            embedding_override=embedding_override,
+        )
+
+    return (
+        200,
+        {
+            "id": f"chatcmpl-{uuid.uuid4().hex[:12]}",
+            "choices": [{"message": {"role": "assistant", "content": assistant_content}}],
+            "usage": {
+                "prompt_tokens": tokens_in,
+                "completion_tokens": tokens_out,
+            },
+            "burnbrake": {
+                "requested_model": body.model,
+                "served_model": served_model,
+                "effective_model": effective_model,
+                "pricing_simulated": True,
+                "downgraded": downgraded,
+            },
+        },
+        {"outcome": "downgraded" if downgraded else "allowed"},
+    )
 
 
 @router.post("/proxy/v1/chat/completions")
@@ -133,142 +398,23 @@ async def proxy_chat_completions(
     background_tasks: BackgroundTasks,
     x_agent_id: Optional[str] = Header(default="default-agent", alias="X-Agent-ID"),
     x_task_id: Optional[str] = Header(default="default-task", alias="X-Task-ID"),
+    x_run_id: Optional[str] = Header(default="live", alias="X-Run-ID"),
     x_demo_timestamp: Optional[str] = Header(default=None, alias="X-Demo-Timestamp"),
     x_demo_latency_ms: Optional[int] = Header(default=None, alias="X-Demo-Latency-Ms"),
 ):
     agent_id = (x_agent_id or "default-agent").strip() or "default-agent"
     task_id = (x_task_id or "default-task").strip() or "default-task"
-    prompt_text = _extract_prompt_text(body.messages)
-    est_tokens_in = max(10, len(prompt_text.split()))
-    est_avoided_cost = max(0.0001, _compute_simulated_cost(body.model, est_tokens_in, 40))
-    blocked_latency = 14
+    run_id = (x_run_id or "live").strip() or "live"
 
-    policy = get_policy(agent_id)
-    if policy.get("is_paused"):
-        background_tasks.add_task(
-            _log_blocked_call,
-            agent_id,
-            task_id,
-            prompt_text,
-            body.model,
-            est_avoided_cost,
-            blocked_latency,
-            x_demo_timestamp,
-        )
-        return JSONResponse(
-            status_code=429,
-            content={"error": "Agent service paused by operator"},
-        )
-
-    if policy.get("circuit_open"):
-        background_tasks.add_task(
-            _log_blocked_call,
-            agent_id,
-            task_id,
-            prompt_text,
-            body.model,
-            est_avoided_cost,
-            blocked_latency,
-            x_demo_timestamp,
-        )
-        return JSONResponse(
-            status_code=429,
-            content={
-                "error": "BurnBrake Circuit Breaker: Runaway loop halted for this agent."
-            },
-        )
-
-    budget_limit = float(policy.get("budget_limit_usd", 1.0))
-    if get_agent_spend(agent_id) >= budget_limit:
-        background_tasks.add_task(
-            _log_blocked_call,
-            agent_id,
-            task_id,
-            prompt_text,
-            body.model,
-            est_avoided_cost,
-            blocked_latency,
-            x_demo_timestamp,
-        )
-        return JSONResponse(
-            status_code=429,
-            content={"error": "Agent budget cap exceeded"},
-        )
-
-    rate_limit_rpm = int(policy.get("rate_limit_rpm", 30))
-    if count_calls_last_minute(agent_id) >= rate_limit_rpm:
-        background_tasks.add_task(
-            _log_blocked_call,
-            agent_id,
-            task_id,
-            prompt_text,
-            body.model,
-            est_avoided_cost,
-            blocked_latency,
-            x_demo_timestamp,
-        )
-        return JSONResponse(
-            status_code=429,
-            content={"error": "Rate limit exceeded (RPM)"},
-        )
-
-    effective_model = (
-        "gemini-3.5-flash-lite" if policy.get("auto_downgrade") else body.model
-    )
-
-    litellm_messages = [{"role": m.role, "content": m.content} for m in body.messages]
-    if not litellm_messages:
-        litellm_messages = [{"role": "user", "content": "Hello"}]
-
-    completion_kwargs: dict[str, Any] = {
-        "model": "gemini/gemini-3.5-flash-lite",
-        "messages": litellm_messages,
-        "num_retries": 1,
-    }
-    if body.max_tokens is not None:
-        completion_kwargs["max_tokens"] = body.max_tokens
-
-    start_ns = time.perf_counter_ns()
-    response = litellm.completion(**completion_kwargs)
-    measured_latency_ms = int((time.perf_counter_ns() - start_ns) / 1_000_000)
-    latency_ms = int(x_demo_latency_ms) if x_demo_latency_ms is not None else measured_latency_ms
-
-    assistant_content = ""
-    if getattr(response, "choices", None):
-        assistant_content = response.choices[0].message.content or ""
-
-    usage = getattr(response, "usage", None)
-    tokens_in = int(getattr(usage, "prompt_tokens", 0) or 0)
-    tokens_out = int(getattr(usage, "completion_tokens", 0) or 0)
-    if tokens_in == 0 and prompt_text:
-        tokens_in = max(1, len(prompt_text.split()))
-    if tokens_out == 0 and assistant_content:
-        tokens_out = max(1, len(assistant_content.split()))
-
-    cost_usd = _compute_simulated_cost(effective_model, tokens_in, tokens_out)
-    requested_cost = _compute_simulated_cost(body.model, tokens_in, tokens_out)
-    saved_usd = max(0.0, requested_cost - cost_usd) if effective_model != body.model else 0.0
-
-    background_tasks.add_task(
-        _log_and_check_circuit,
+    status_code, payload, _ = await evaluate_policy_and_dispatch(
+        body=body,
         agent_id=agent_id,
         task_id=task_id,
-        prompt_text=prompt_text,
-        response_text=assistant_content,
-        effective_model=effective_model,
-        tokens_in=tokens_in,
-        tokens_out=tokens_out,
-        cost_usd=round(cost_usd, 8),
-        saved_usd=round(saved_usd, 8),
-        latency_ms=latency_ms,
-        demo_timestamp=x_demo_timestamp,
+        run_id=run_id,
+        timestamp=x_demo_timestamp,
+        latency_override_ms=x_demo_latency_ms,
+        background_tasks=background_tasks,
     )
-
-    return {
-        "id": f"chatcmpl-{uuid.uuid4().hex[:12]}",
-        "choices": [{"message": {"role": "assistant", "content": assistant_content}}],
-        "usage": {
-            "prompt_tokens": tokens_in,
-            "completion_tokens": tokens_out,
-        },
-    }
+    if status_code != 200:
+        return JSONResponse(status_code=status_code, content=payload)
+    return payload
