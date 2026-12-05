@@ -203,7 +203,7 @@ def api_demo_stream_status():
 
 
 @app.post("/api/demo/stream/start", dependencies=[Depends(require_operator_key)])
-def api_demo_stream_start(
+async def api_demo_stream_start(
     speed: Optional[str] = Query(default="1x"),
     body: Optional[DemoTriggerRequest] = Body(default=None),
 ):
