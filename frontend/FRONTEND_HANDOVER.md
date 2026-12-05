@@ -1,0 +1,431 @@
+# BurnBrake — Frontend Handover
+
+Everything in this document refers to the Next.js frontend in `frontend/`. The
+document is written for whoever inherits this code next: what exists, why it is
+built the way it is, and the handful of places where the implementation does
+**not** satisfy the original design brief so nobody discovers them by surprise.
+
+---
+
+## 1. Branch
+
+| Item | Value |
+| --- | --- |
+| Working branch | `arena/b909b9b5-burnbrake` (Arena session branch) |
+| Branch this work belongs to | `frontend` |
+| Base commit | `1052b589a8139091ba94cbc052fb39136e8a879f` |
+| Frontend work commit | `e22520b` — `feat(frontend): build BurnBrake monitor, audit lab, and autopsy report` |
+
+Arena locks each session to a single branch, so all commits land on
+`arena/b909b9b5-burnbrake` and are pushed only to that ref. `origin/frontend`
+still points at the base commit; merging this session branch into `frontend`
+is a deliberate, separate step for whoever owns that branch.
+
+Nothing outside `frontend/` is touched by this work. `backend/`, the repo root
+files, and `.gitignore` are unchanged.
+
+### Run it locally
+
+```bash
+cd frontend
+npm ci
+cp .env.local.example .env.local     # then edit the URL if needed
+npm run dev                          # http://localhost:3000
+```
+
+```bash
+npm run build   # production build; must finish with zero TS + zero ESLint errors
+npm run lint    # next lint
+```
+
+---
+
+## 2. File list
+
+Twenty-six files are tracked (this document makes twenty-seven). Everything is
+hand-written TypeScript/TSX except the four config files, the lockfile, the env
+example, and five `.gitkeep` placeholders. The `package-lock.json` is committed
+— use `npm ci`, not `npm install`.
+
+```
+frontend/
+├── package.json                 Next 14.2.x, React 18, TS 5.9, Tailwind 3.4
+├── package-lock.json            committed; use `npm ci`
+├── tsconfig.json                strict, `@/*` → `./*` path alias
+├── next.config.mjs              reactStrictMode only, nothing clever
+├── postcss.config.mjs           tailwind + autoprefixer
+├── tailwind.config.ts           design tokens (see §4)
+├── .eslintrc.json               next/core-web-vitals
+├── .env.local.example           NEXT_PUBLIC_API_URL
+│
+├── app/
+│   ├── layout.tsx               Geist, Navbar, page rail, simulation notice
+│   ├── globals.css              tokens, reveal utility, React Flow skin, report typography
+│   ├── page.tsx                 Page 1 — Live Monitor
+│   ├── audit/page.tsx           Page 2 — Audit Lab
+│   └── report/page.tsx          Page 3 — Autopsy Report
+│
+├── components/
+│   ├── Navbar.tsx               brand, 3 links, health dot
+│   ├── SpendTicker.tsx          3 unboxed figures
+│   ├── CustomPromptBox.tsx      judge prompt tester + 429 halt state
+│   ├── CallLogTable.tsx         borderless table, hover "Inspect", 32px dialog
+│   ├── AgentGraph.tsx           React Flow path graph (3 nodes)
+│   ├── WasteChart.tsx           two-bar loop vs overspend
+│   └── icons.tsx                Reicon-spec inline SVG wrappers
+│
+└── lib/
+    └── api.ts                   the ONLY network layer (492 lines)
+```
+
+Approximate size: ~1,100 lines of TSX, 492 lines of API client, 227 lines of CSS.
+
+The original scaffold's `.gitkeep` placeholders (`app/.gitkeep`,
+`app/audit/.gitkeep`, `app/report/.gitkeep`, `components/.gitkeep`,
+`lib/.gitkeep`) are still tracked and now redundant — harmless, delete them
+whenever you like.
+
+---
+
+## 3. Geist + Reicon setup
+
+### Geist
+
+Geist is self-hosted through the `geist` npm package, not `next/font/google`.
+
+```tsx
+// app/layout.tsx
+import { GeistSans } from "geist/font/sans";
+import { GeistMono } from "geist/font/mono";
+
+<html lang="en" className={`${GeistSans.variable} ${GeistMono.variable}`}>
+  <body className="font-sans ...">
+```
+
+The package exposes `--font-geist-sans` / `--font-geist-mono` CSS variables;
+`tailwind.config.ts` maps `font-sans` and `font-mono` onto them. Geist Sans is
+the default body face. Geist Mono is used deliberately and only for numbers and
+identifiers — ticker figures, tokens, latency, cost, agent IDs, model names,
+chart axes — so digits align and machine data reads as machine data.
+
+**Why not `next/font/google`:** Google Fonts is unreachable from the sandbox
+build environment, which would make `npm run build` hang or fail. The `geist`
+package ships the woff2 files inside `node_modules`, so the build is fully
+offline and also faster at runtime. If you would rather use
+`next/font/google`, swapping it in is a two-line change in `layout.tsx` — the CSS
+variable names are identical — but verify the build host can reach Google first.
+
+### Reicon
+
+`@reicon/react` **is not published on npm** (the registry returns 404). The
+brief allowed a fallback, so `components/icons.tsx` hand-writes the seven glyphs
+the UI actually needs, matching Reicon's spec exactly:
+
+- transparent `24 × 24` frame
+- glyph drawn on an 18-unit grid, translated to centre: `translate(3 3)`
+- `1.5` stroke width, `round` line caps and joins, `fill="none"`
+- `stroke="currentColor"` by default, overridable via a `color` prop
+- `aria-hidden` + `focusable="false"` — icons are decoration, labels carry meaning
+
+```tsx
+<IconBolt />            {/* 24px frame, 18px glyph, 1.5px stroke */}
+<IconAlert color="#D9381E" />
+```
+
+Available: `IconX`, `IconArrowRight`, `IconCheck`, `IconBolt`, `IconRefresh`,
+`IconAlert`, `IconInspect`.
+
+If `reicon` (the vanilla-JS package, which *is* published) or a future
+`@reicon/react` becomes available, you can replace the wrappers — keep the
+24/18/1.5 geometry and the prop shape (`color`, plus any `SVGProps`) and nothing
+else needs to change.
+
+---
+
+## 4. Palette and visual system — 90 / 10 neutral to Signal Vermilion
+
+Defined once as Tailwind tokens and mirrored as CSS custom properties in
+`globals.css`. Components use the tokens (`bg-paper`, `text-ink`, `border-hairline`,
+`bg-signal`) rather than raw hex. The exceptions are library props that take a
+literal colour string and cannot read a CSS variable — Recharts `Cell` fills,
+`stroke`, `tick`, `contentStyle`, and `LabelList` fills, plus React Flow's
+`<Background color>`. Those hex values live in `app/page.tsx`,
+`components/WasteChart.tsx`, and `components/AgentGraph.tsx` and are the only
+place a palette change needs a second edit.
+
+| Token | Hex | Role |
+| --- | --- | --- |
+| `paper` | `#FAFAFA` | Page background, inset writing surfaces |
+| `surface` | `#FFFFFF` | Panels, dialogs, button text on dark |
+| `hairline` | `#E5E5E5` | 1px borders, chart gridlines, disabled button fill |
+| `ink` | `#181818` | Headings, body, primary bars, dark pills |
+| `muted` | `#6A6A6A` | Secondary text: labels, metadata, axes, empty states |
+| `signal` | `#D9381E` | The single accent — Signal Vermilion |
+
+### The 90 / 10 rule, enforced by discipline not by code
+
+Roughly nine tenths of every viewport is paper, white, hairline, and ink.
+Vermilion is reserved for exactly four things, and nothing else:
+
+1. **Primary actions** — `Simulate Traffic`, `Run Audit`, `Apply Fixes`, `Send`.
+2. **A tripped circuit breaker** — the 429 halt message in `CustomPromptBox`.
+3. **Flagged waste** — per-call wasted/overspend amounts, the total flagged
+   figure, the flagged agent node border and dot in `AgentGraph`, and the
+   `Model Overspend` bar.
+4. **A policy block count above zero** — `Policy Blocks` turns vermilion only
+   when the value is `> 0`.
+
+Places that deliberately **stay neutral** even though they are "status":
+
+- The nav status dot and `Online` / `Waking...` text are ink and muted. A Render
+  cold start is not a waste event and must not compete with the accent.
+- `Protection Active` is an ink-on-white outline pill with an ink check, not a
+  green or vermilion badge. Success is quiet; only money on fire is loud.
+- `Reset` and the reset confirmation button are ink/neutral. Reset is a
+  secondary, slightly destructive control, not a primary action.
+- Chart axes, tooltips, gridlines, and the `Loop Waste` bar are monochrome.
+
+No gradients, no multi-colour palettes, no coloured shadows anywhere. The only
+shadow token in play is the Recharts tooltip's `boxShadow: "none"`.
+
+### Type, spacing, radius
+
+- Headings: `18px` / `600`–`700` / `ink`. Body: `16px` or `14px` / `400`–`500`.
+  Label text is `14px` muted; nothing in the UI is smaller than `14px`.
+- Every margin, padding, and gap is a whole multiple of `4px` (`2` = 8px,
+  `3` = 12px, `4` = 16px, `6` = 24px, `8` = 32px, `12` = 48px, `24` = 96px).
+- Radius: `rounded-lg` (8px) for buttons, pills, and the prompt surface,
+  `rounded-card` (16px) for the Monitor panels, `rounded-panel` (20px) for the
+  Audit panels, `rounded-dialog` (32px) for the two modals.
+- The page rail is `max-w-[1760px]` with 24px gutters, set in `layout.tsx`.
+  `tailwind.config.ts` still defines an unused `maxWidth.page` (1120px) token
+  from the first draft — remove it or point the rail at it, but they are
+  currently out of sync.
+- Recharts axis ticks and `LabelList` values are set to `14` explicitly, so the
+  "nothing below 14px" rule holds inside the SVG charts too.
+
+### No boxes inside boxes
+
+This is the rule most likely to be broken by a well-meaning edit, so it is worth
+stating plainly: a panel never contains another bordered/shadowed card. Inner
+sections are separated by whitespace and typography only. The two intentional
+exceptions are (a) the prompt `<textarea>`, which is a filled `paper` inset with
+no border, reading as a writing surface rather than a card, and (b) the React
+Flow canvas, which is the content of its panel rather than a decoration inside
+it.
+
+---
+
+## 5. Intent-based (hover-revealed) controls
+
+Secondary controls are invisible until the user's intent is aimed at the area
+that owns them. Implementation is two CSS layers, no JS:
+
+```css
+/* app/globals.css */
+.reveal {
+  opacity: 0;
+  transition: opacity 160ms ease;
+}
+.reveal-trigger:hover .reveal,
+.reveal-trigger:focus-within .reveal,
+.reveal-trigger:focus .reveal {
+  opacity: 1;
+}
+```
+
+Opacity only — never `display: none` or `visibility: hidden` — so the control
+stays in the layout, stays in the tab order, and stays reachable by keyboard.
+
+Current usages:
+
+| Control | Trigger | File |
+| --- | --- | --- |
+| Row `Inspect` button | call-log row hover, or the row receiving focus | `CallLogTable.tsx` |
+| `Reset` policy control | hovering/focusing the `Protection Active` group | `app/report/page.tsx` |
+
+Two details worth preserving if you extend this: the focus path matters more
+than the hover path (keyboard users must never be locked out of a hidden
+control), and `focus-within` on the row means the button becomes visible as soon
+as it is tabbed to, before it is clicked.
+
+---
+
+## 6. Desktop multi-level menus and the safe triangle — **not implemented**
+
+The brief asked for any desktop multi-level menu (agent/view switching) to have
+an open delay, a close delay, and a safe-triangle pointer guard, so that moving
+diagonally from a parent item toward a submenu keeps the submenu open.
+
+**This frontend contains no multi-level menus, so none of that exists here.** The
+agent switcher on Audit and Report is a flat two-option pill group
+(`research-bot` / `summary-bot`) rendered as real `role="tablist"` buttons with
+no flyouts, no hover opening, and no submenus. It needs no delay and has no
+triangle to guard. `grep -rni "triangle\|openDelay\|closeDelay"` returns nothing
+outside this document — that absence is intentional, not an oversight.
+
+If a nested menu is added later (for example an agent picker with a per-agent
+submenu), it needs all three behaviours, and it should be built once in a shared
+component rather than per page:
+
+- **Open delay** ~120–150ms on pointer enter, so a cursor crossing the bar does
+  not flash menus.
+- **Close delay** ~250–400ms on pointer leave, so a diagonal move is not
+  punished for clipping a corner.
+- **Safe triangle** — while the pointer is inside the triangle formed by the
+  cursor's position and the submenu's two near corners, suppress the close
+  timer. Track pointer coordinates on `pointermove` and test point-in-triangle;
+  do not try to approximate it with `pointer-events` tricks or invisible
+  bridges.
+- Keyboard must bypass the delays entirely: arrow keys open immediately, `Esc`
+  closes immediately, and focus moves into the submenu.
+
+---
+
+## 7. `NEXT_PUBLIC_API_URL` wiring
+
+The client reads the base URL once, at module scope, and strips any trailing
+slash so path joins are always safe:
+
+```ts
+// lib/api.ts
+export const API_BASE_URL = (
+  process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000"
+).replace(/\/+$/, "");
+```
+
+Every request in the app goes through `lib/api.ts`. There is no `fetch` call
+anywhere else in `components/` or `app/`; that is what makes the API contract a
+single, reviewable surface.
+
+### Environments
+
+| Where | Value |
+| --- | --- |
+| Local (`.env.local`, gitignored) | `http://localhost:8000` |
+| Vercel / production | `https://burnbrake-api.onrender.com` |
+
+`.env.local.example` is tracked and carries the local value. `.env`,
+`.env.local`, and `.env.*.local` are gitignored — never commit real values.
+Because the variable is `NEXT_PUBLIC_*`, it is inlined into the client bundle at
+**build** time: changing it requires a rebuild/redeploy, not just a restart.
+
+### Timeouts, chosen around Render cold starts
+
+| Call | Timeout |
+| --- | --- |
+| default (metrics, calls, demo, policies) | 20s |
+| `checkHealth` | 45s |
+| `sendProxyPrompt` | 60s |
+| `runAudit` | 120s (three LLM steps) |
+
+`checkHealth` polls every 20s once `Online`; while `Waking...` it retries every
+5s until the Render instance is warm. The Monitor polls `getMetrics` +
+`getCalls(30)` every 3s, and an in-flight guard means a slow response can never
+stack up a queue of overlapping requests.
+
+### Behaviour that matters downstream
+
+- `sendProxyPrompt` **resolves** on HTTP 429 rather than throwing:
+  `{ ok: false, blocked: true, message }`. A tripped breaker is a product state,
+  not a transport failure, and the UI renders it as the vermilion halt message.
+- `getLatestReport` returns `null` on HTTP 404 so "no report yet" is a clean
+  empty state, not an error.
+- Every payload is normalised defensively through small `asNumber` / `asString`
+  / `asRecord` helpers. A missing or wrongly-typed field degrades to a sensible
+  zero/empty value; it cannot crash a render.
+- `runAudit` accepts either `router_output` or `model_router_output` for the
+  second stage, since the blueprint uses both names in different sections.
+
+---
+
+## 8. Endpoint map
+
+| Function | Method + path | Notes |
+| --- | --- | --- |
+| `checkHealth()` | `GET /` | `{ status, service }` |
+| `getMetrics()` | `GET /api/metrics` | totals + `by_agent` |
+| `getCalls(limit = 30)` | `GET /api/calls?limit=` | array of call records |
+| `triggerDemo()` | `POST /api/demo/trigger` | `{ status }` |
+| `sendProxyPrompt(agentId, model, prompt)` | `POST /proxy/v1/chat/completions` | header `X-Agent-ID`; 200 → reply, 429 → halt |
+| `runAudit(agentId, lookbackHours = 24)` | `POST /api/audit` | body `{ agent_id, lookback_hours }` |
+| `getLatestReport(agentId)` | `GET /api/report/{id}` | `null` on 404 |
+| `applyFixes(agentId)` | `POST /api/policies/{id}/apply` | `{ status, agent_id }` |
+| `resetPolicy(agentId)` | `POST /api/policies/{id}/reset` | `{ status, agent_id }` |
+
+⚠️ **`resetPolicy` has no backend counterpart in `BLUEPRINT.txt`.** It appears
+only in the frontend brief. If the backend ships without
+`POST /api/policies/{agent_id}/reset`, the Reset flow fails gracefully — the UI
+stays in `Protection Active` and the error is not surfaced as a success — but
+the control will appear to do nothing. Confirm the route exists before demoing
+the reset path.
+
+---
+
+## 9. Things a reviewer will ask about
+
+**The React Flow attribution is hidden.** `AgentGraph.tsx` sets
+`proOptions={{ hideAttribution: true }}`, and `globals.css` also hides
+`.react-flow__attribution`. React Flow's licence asks for attribution unless you
+hold a Pro subscription. This was a deliberate call to meet the brief's "no
+secondary labels anywhere" rule — if that is not acceptable for distribution,
+remove both lines; the badge renders bottom-right at 40% opacity and is quiet.
+
+**Charts do not animate.** Both Recharts bars set
+`isAnimationActive={false}`. With animation on, an automated screenshot can
+catch bars mid-flight at zero height, which reads as a broken chart. Static
+rendering is also more honest for a telemetry dashboard where numbers jump.
+
+**Charts mount on the client only.** Recharts needs a measured parent, so each
+chart gates rendering behind a `mounted` flag (and `AgentGraph` does the same for
+React Flow). Server render emits an empty fixed-height box; no hydration
+mismatch, no layout shift.
+
+**One deliberate structural decision:** the Monitor's `Call Log` filters nothing
+today, because the proxy only records real provider traffic. Audit analyses are
+not written as calls, so every row shown is a genuine intercepted call and the
+`Policy Blocks` figure stays consistent with `blocked_calls` from
+`/api/metrics`. If an audit path ever starts writing zero-cost rows, filter them
+out here rather than letting them inflate `Intercepted Calls`.
+
+**Empty states are first-class.** Zero metrics, zero calls, and a missing report
+each render a single muted sentence — no mock values, no placeholder charts.
+This was verified against a mock backend returning empty payloads.
+
+---
+
+## 10. Verification performed
+
+- `npm ci && npm run build` from a clean `git archive` of the commit: passes
+  with zero TypeScript and zero ESLint errors. Routes `/`, `/audit`, `/report`
+  all prerender as static.
+- Real Chromium (installed outside the repo, not a dependency) against the
+  production build with a mock backend serving contract-shaped payloads,
+  including a 429 branch:
+  - no console errors except the intentional 429 when testing the breaker;
+  - no horizontal overflow at 1440, 1280, or 390px (the call table scrolls
+    inside its own container via `overflow-x-auto` + `[contain:paint]`);
+  - hover-revealed `Inspect` and `Reset` confirmed at `opacity: 0` when the
+    pointer is elsewhere and `1` on hover/focus;
+  - Inspect dialog and reset confirmation both focus their close control, trap
+    the pointer, and close on `Esc`;
+  - Apply Fixes → `Protection Active` → Reset → confirm dialog, end to end.
+- Empty-database rendering (0 calls, 0 spend, 404 report) checked separately.
+
+---
+
+## 11. Open items
+
+1. **Merge `arena/b909b9b5-burnbrake` → `frontend`.** All work sits on the
+   session branch; `origin/frontend` is still at the base commit.
+2. **Confirm `POST /api/policies/{agent_id}/reset` exists** on the backend
+   (see §8).
+3. **Decide on React Flow attribution** (see §9).
+4. Remove the five redundant `.gitkeep` files.
+5. If a nested desktop menu is added, implement open delay / close delay /
+   safe triangle as described in §6 — it is currently absent because no such
+   menu exists.
+
+Runtime: Next.js 14 (App Router) · React 18 · TypeScript 5.9 (strict) ·
+Tailwind 3.4 · Recharts 3 · React Flow 12 · react-markdown 10 with remark-gfm ·
+Geist 1.9.
