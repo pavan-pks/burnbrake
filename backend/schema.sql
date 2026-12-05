@@ -22,8 +22,17 @@ CREATE TABLE IF NOT EXISTS agent_policies (
   agent_id VARCHAR PRIMARY KEY,
   circuit_open BOOLEAN DEFAULT FALSE,
   auto_downgrade BOOLEAN DEFAULT FALSE,
+  is_paused BOOLEAN DEFAULT FALSE,
+  budget_limit_usd FLOAT DEFAULT 1.0,
+  rate_limit_rpm INTEGER DEFAULT 30,
+  blocked_calls INTEGER DEFAULT 0,
   updated_at TIMESTAMPTZ DEFAULT NOW()
 );
+
+ALTER TABLE agent_policies ADD COLUMN IF NOT EXISTS is_paused BOOLEAN DEFAULT FALSE;
+ALTER TABLE agent_policies ADD COLUMN IF NOT EXISTS budget_limit_usd FLOAT DEFAULT 1.0;
+ALTER TABLE agent_policies ADD COLUMN IF NOT EXISTS rate_limit_rpm INTEGER DEFAULT 30;
+ALTER TABLE agent_policies ADD COLUMN IF NOT EXISTS blocked_calls INTEGER DEFAULT 0;
 
 CREATE TABLE IF NOT EXISTS reports (
   id SERIAL PRIMARY KEY,

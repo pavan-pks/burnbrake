@@ -291,12 +291,19 @@ def count_recent_similar_calls(
 
 
 def get_policy(agent_id: str) -> dict[str, Any]:
-    """Fetch policy flags for an agent, defaulting to False/False if not present."""
+    """Fetch policy flags and limits for an agent, returning defaults if not present."""
     with get_connection() as conn:
         with conn.cursor() as cur:
             cur.execute(
                 """
-                SELECT agent_id, circuit_open, auto_downgrade, updated_at
+                SELECT
+                    agent_id,
+                    circuit_open,
+                    auto_downgrade,
+                    COALESCE(is_paused, FALSE) AS is_paused,
+                    COALESCE(budget_limit_usd, 1.0)::float AS budget_limit_usd,
+                    COALESCE(rate_limit_rpm, 30)::int AS rate_limit_rpm,
+                    COALESCE(blocked_calls, 0)::int AS blocked_calls
                 FROM agent_policies
                 WHERE agent_id = %s;
                 """,
@@ -309,11 +316,163 @@ def get_policy(agent_id: str) -> dict[str, Any]:
             "agent_id": agent_id,
             "circuit_open": False,
             "auto_downgrade": False,
+            "is_paused": False,
+            "budget_limit_usd": 1.0,
+            "rate_limit_rpm": 30,
+            "blocked_calls": 0,
         }
     return {
         "agent_id": str(row["agent_id"]),
         "circuit_open": bool(row["circuit_open"]),
         "auto_downgrade": bool(row["auto_downgrade"]),
+        "is_paused": bool(row["is_paused"]),
+        "budget_limit_usd": float(row["budget_limit_usd"]),
+        "rate_limit_rpm": int(row["rate_limit_rpm"]),
+        "blocked_calls": int(row["blocked_calls"]),
+    }
+
+
+def get_agent_spend(agent_id: str) -> float:
+    """Return cumulative spend in USD for a single agent."""
+    with get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT COALESCE(SUM(cost_usd), 0.0)::float AS spend_usd
+                FROM llm_calls
+                WHERE agent_id = %s;
+                """,
+                (agent_id,),
+            )
+            row = cur.fetchone()
+            return float(row["spend_usd"]) if row else 0.0
+
+
+def count_calls_last_minute(agent_id: str) -> int:
+    """Count calls made by agent_id in the last 60 seconds."""
+    with get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT COUNT(*)::int AS cnt
+                FROM llm_calls
+                WHERE agent_id = %s
+                  AND timestamp >= NOW() - INTERVAL '60 seconds';
+                """,
+                (agent_id,),
+            )
+            row = cur.fetchone()
+            return int(row["cnt"]) if row else 0
+
+
+def increment_blocked_calls(agent_id: str) -> None:
+    """Increment blocked_calls counter in agent_policies for an agent."""
+    with get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO agent_policies (agent_id, blocked_calls, updated_at)
+                VALUES (%s, 1, NOW())
+                ON CONFLICT (agent_id)
+                DO UPDATE SET
+                    blocked_calls = COALESCE(agent_policies.blocked_calls, 0) + 1,
+                    updated_at = NOW();
+                """,
+                (agent_id,),
+            )
+
+
+def get_all_agents() -> list[dict[str, Any]]:
+    """Return all known agents merged from llm_calls and agent_policies."""
+    with get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                WITH call_stats AS (
+                    SELECT
+                        agent_id,
+                        COALESCE(SUM(cost_usd), 0.0)::float AS spend_usd,
+                        COUNT(*)::int AS calls
+                    FROM llm_calls
+                    GROUP BY agent_id
+                )
+                SELECT
+                    COALESCE(c.agent_id, p.agent_id) AS agent_id,
+                    COALESCE(c.spend_usd, 0.0)::float AS spend_usd,
+                    COALESCE(c.calls, 0)::int AS calls,
+                    COALESCE(p.blocked_calls, 0)::int AS blocked_calls,
+                    COALESCE(p.is_paused, FALSE) AS is_paused,
+                    COALESCE(p.budget_limit_usd, 1.0)::float AS budget_limit_usd,
+                    COALESCE(p.rate_limit_rpm, 30)::int AS rate_limit_rpm,
+                    COALESCE(p.circuit_open, FALSE) AS circuit_open,
+                    COALESCE(p.auto_downgrade, FALSE) AS auto_downgrade
+                FROM call_stats c
+                FULL OUTER JOIN agent_policies p
+                  ON c.agent_id = p.agent_id
+                ORDER BY spend_usd DESC, agent_id ASC;
+                """
+            )
+            rows = cur.fetchall() or []
+
+    return [
+        {
+            "agent_id": str(r["agent_id"]),
+            "spend_usd": round(float(r["spend_usd"]), 6),
+            "calls": int(r["calls"]),
+            "blocked_calls": int(r["blocked_calls"]),
+            "is_paused": bool(r["is_paused"]),
+            "budget_limit_usd": float(r["budget_limit_usd"]),
+            "rate_limit_rpm": int(r["rate_limit_rpm"]),
+            "circuit_open": bool(r["circuit_open"]),
+            "auto_downgrade": bool(r["auto_downgrade"]),
+        }
+        for r in rows
+    ]
+
+
+def upsert_policy(
+    agent_id: str,
+    is_paused: bool,
+    budget_limit_usd: float,
+    rate_limit_rpm: int,
+    circuit_open: bool,
+    auto_downgrade: bool,
+) -> dict[str, Any]:
+    """Upsert full gateway policy settings for an agent."""
+    with get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO agent_policies (
+                    agent_id, is_paused, budget_limit_usd, rate_limit_rpm,
+                    circuit_open, auto_downgrade, updated_at
+                )
+                VALUES (%s, %s, %s, %s, %s, %s, NOW())
+                ON CONFLICT (agent_id)
+                DO UPDATE SET
+                    is_paused = EXCLUDED.is_paused,
+                    budget_limit_usd = EXCLUDED.budget_limit_usd,
+                    rate_limit_rpm = EXCLUDED.rate_limit_rpm,
+                    circuit_open = EXCLUDED.circuit_open,
+                    auto_downgrade = EXCLUDED.auto_downgrade,
+                    updated_at = NOW();
+                """,
+                (
+                    agent_id,
+                    bool(is_paused),
+                    float(budget_limit_usd),
+                    int(rate_limit_rpm),
+                    bool(circuit_open),
+                    bool(auto_downgrade),
+                ),
+            )
+    return {
+        "agent_id": agent_id,
+        "is_paused": bool(is_paused),
+        "budget_limit_usd": float(budget_limit_usd),
+        "rate_limit_rpm": int(rate_limit_rpm),
+        "circuit_open": bool(circuit_open),
+        "auto_downgrade": bool(auto_downgrade),
     }
 
 

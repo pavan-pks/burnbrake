@@ -10,8 +10,11 @@ from pydantic import BaseModel, Field
 litellm.drop_params = True
 
 from database import (
+    count_calls_last_minute,
     count_recent_similar_calls,
+    get_agent_spend,
     get_policy,
+    increment_blocked_calls,
     insert_call,
     trip_circuit_policy,
 )
@@ -30,6 +33,7 @@ class ChatMessage(BaseModel):
 class ChatCompletionRequest(BaseModel):
     model: str = "gpt-4o"
     messages: list[ChatMessage] = Field(default_factory=list)
+    max_tokens: Optional[int] = None
 
 
 def _is_cheap_model(model_name: str) -> bool:
@@ -96,12 +100,36 @@ async def proxy_chat_completions(
     task_id = (x_task_id or "default-task").strip() or "default-task"
 
     policy = get_policy(agent_id)
+    if policy.get("is_paused"):
+        background_tasks.add_task(increment_blocked_calls, agent_id)
+        return JSONResponse(
+            status_code=429,
+            content={"error": "Agent service paused by operator"},
+        )
+
     if policy.get("circuit_open"):
+        background_tasks.add_task(increment_blocked_calls, agent_id)
         return JSONResponse(
             status_code=429,
             content={
                 "error": "BurnBrake Circuit Breaker: Runaway loop halted for this agent."
             },
+        )
+
+    budget_limit = float(policy.get("budget_limit_usd", 1.0))
+    if get_agent_spend(agent_id) >= budget_limit:
+        background_tasks.add_task(increment_blocked_calls, agent_id)
+        return JSONResponse(
+            status_code=429,
+            content={"error": "Agent budget cap exceeded"},
+        )
+
+    rate_limit_rpm = int(policy.get("rate_limit_rpm", 30))
+    if count_calls_last_minute(agent_id) >= rate_limit_rpm:
+        background_tasks.add_task(increment_blocked_calls, agent_id)
+        return JSONResponse(
+            status_code=429,
+            content={"error": "Rate limit exceeded (RPM)"},
         )
 
     effective_model = (
@@ -113,12 +141,16 @@ async def proxy_chat_completions(
     if not litellm_messages:
         litellm_messages = [{"role": "user", "content": "Hello"}]
 
+    completion_kwargs: dict[str, Any] = {
+        "model": "gemini/gemini-3.5-flash-lite",
+        "messages": litellm_messages,
+        "num_retries": 1,
+    }
+    if body.max_tokens is not None:
+        completion_kwargs["max_tokens"] = body.max_tokens
+
     start_ns = time.perf_counter_ns()
-    response = litellm.completion(
-        model="gemini/gemini-3.5-flash-lite",
-        messages=litellm_messages,
-        num_retries=1,
-    )
+    response = litellm.completion(**completion_kwargs)
     latency_ms = int((time.perf_counter_ns() - start_ns) / 1_000_000)
 
     assistant_content = ""
