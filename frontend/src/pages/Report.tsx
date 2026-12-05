@@ -1,10 +1,17 @@
-
-
 import { useCallback, useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import ModelSpendChart from "@/components/ModelSpendChart";
 import SavingsCard from "@/components/SavingsCard";
-import { IconAlert, IconCheck, IconRefresh, IconX } from "@/components/icons";
+import WasteChart from "@/components/WasteChart";
+import {
+  IconAlert,
+  IconArrowRight,
+  IconCheck,
+  IconRefresh,
+  IconX,
+} from "@/components/icons";
 import {
   applyFixes,
   getAgents,
@@ -110,16 +117,27 @@ export default function ReportPage() {
 
   return (
     <div className="animate-bb-fade-up space-y-10">
-      <header className="space-y-1 border-b border-hairline pb-6">
-        <h1 className="min-w-0 break-words text-[24px] font-semibold leading-[32px] tracking-[-0.02em] text-ink">
-          Cost autopsy report
-        </h1>
-        <p className="text-[14px] leading-[20px] text-muted">
-          Review flagged semantic loops, apply one-click tier fixes, and export savings telemetry.
-        </p>
+      <header className="flex flex-wrap items-end justify-between gap-4 border-b border-hairline pb-6">
+        <div className="space-y-1">
+          <h1 className="min-w-0 break-words text-[24px] font-semibold leading-[32px] tracking-[-0.02em] text-ink">
+            Cost autopsy report
+          </h1>
+          <p className="text-[14px] leading-[20px] text-muted">
+            Executive waste breakdown, one-click tier remediation, and exportable savings telemetry.
+          </p>
+        </div>
+
+        <Link
+          to="/audit"
+          className="inline-flex min-h-[36px] items-center gap-2 rounded-lg border border-hairline bg-surface px-3.5 py-2 text-[13px] font-medium text-ink transition-colors hover:border-muted active:translate-y-px"
+        >
+          Open cost audit
+          <IconArrowRight />
+        </Link>
       </header>
 
-      <div className="flex flex-wrap items-center justify-between gap-8">
+      {/* Agent Selector + Protection Controls */}
+      <div className="flex flex-wrap items-center justify-between gap-4">
         <div
           role="tablist"
           aria-label="Agent"
@@ -134,7 +152,7 @@ export default function ReportPage() {
                 role="tab"
                 aria-selected={selected}
                 onClick={() => setAgent(option)}
-                className={`rounded-lg border px-3 py-2 font-mono text-[14px] leading-[20px] transition-colors ${
+                className={`min-h-[36px] rounded-lg border px-3 py-1.5 font-mono text-[13px] leading-[20px] transition-colors active:translate-y-px ${
                   selected
                     ? "border-ink bg-ink text-surface"
                     : "border-hairline bg-surface text-muted hover:border-muted hover:text-ink"
@@ -147,26 +165,17 @@ export default function ReportPage() {
         </div>
 
         {report && (
-          <div className="flex flex-wrap items-center gap-8">
-            <div>
-              <p className="text-[14px] leading-[20px] text-muted">
-                Recoverable waste
-              </p>
-              <p className="numeric mt-2 font-mono text-[18px] font-semibold leading-[24px] text-ink">
-                {usd(total)}
-              </p>
-            </div>
-
+          <div className="flex items-center gap-2">
             {protection === "applied" ? (
               <div className="reveal-trigger flex items-center gap-2">
-                <span className="inline-flex items-center gap-2 rounded-lg border border-hairline bg-surface px-4 py-3 text-[14px] font-medium leading-[20px] text-ink">
+                <span className="inline-flex min-h-[36px] items-center gap-2 rounded-lg border border-hairline bg-surface px-4 py-2 text-[13px] font-medium leading-[20px] text-ink">
                   <IconCheck />
                   Protection active
                 </span>
                 <button
                   type="button"
                   onClick={() => setConfirmReset(true)}
-                  className="reveal inline-flex items-center gap-2 rounded-lg px-2 py-3 text-[14px] leading-[20px] text-muted transition-colors hover:text-ink"
+                  className="reveal inline-flex min-h-[36px] items-center gap-2 rounded-lg border border-hairline bg-surface px-3 py-2 text-[13px] leading-[20px] text-muted transition-colors hover:text-ink active:translate-y-px"
                 >
                   <IconRefresh />
                   Reset
@@ -176,7 +185,7 @@ export default function ReportPage() {
               <button
                 type="button"
                 onClick={onApply}
-                className="inline-flex items-center gap-2 rounded-lg bg-signal px-6 py-3 text-[14px] font-medium leading-[20px] text-surface transition-colors hover:bg-signal/90 disabled:bg-hairline disabled:text-muted"
+                className="inline-flex min-h-[36px] items-center gap-2 rounded-lg bg-signal px-5 py-2 text-[13px] font-medium leading-[20px] text-surface transition-colors hover:bg-signal/90 active:translate-y-px disabled:bg-hairline disabled:text-muted"
               >
                 Apply fixes
               </button>
@@ -185,32 +194,110 @@ export default function ReportPage() {
         )}
       </div>
 
-      {state.kind === "loading" && (
-        <p className="text-[14px] leading-[20px] text-muted">Loading report.</p>
-      )}
+      {/* Executive KPI Strip */}
+      <section aria-label="Report summary">
+        <dl className="grid grid-cols-2 gap-4 rounded-card border border-hairline bg-surface p-6 sm:grid-cols-4">
+          <div className="min-w-0">
+            <dt className="text-[12px] text-muted">Recoverable waste</dt>
+            <dd
+              className={`numeric mt-1 font-mono text-[20px] font-semibold ${
+                total > 0 ? "text-signal" : "text-ink"
+              }`}
+            >
+              {report ? usd(total) : "$0.0000"}
+            </dd>
+          </div>
+          <div className="min-w-0">
+            <dt className="text-[12px] text-muted">Loop waste</dt>
+            <dd className="numeric mt-1 font-mono text-[20px] font-semibold text-ink">
+              {report ? usd(report.total_waste_usd) : "$0.0000"}
+            </dd>
+          </div>
+          <div className="min-w-0">
+            <dt className="text-[12px] text-muted">Model overspend</dt>
+            <dd className="numeric mt-1 font-mono text-[20px] font-semibold text-ink">
+              {report ? usd(report.total_overspend_usd) : "$0.0000"}
+            </dd>
+          </div>
+          <div className="min-w-0">
+            <dt className="text-[12px] text-muted">Fleet prevented</dt>
+            <dd className="numeric mt-1 font-mono text-[20px] font-semibold text-ink">
+              {analytics?.total_saved_usd !== null &&
+              analytics?.total_saved_usd !== undefined
+                ? usd(analytics.total_saved_usd)
+                : "$0.0000"}
+            </dd>
+          </div>
+        </dl>
+      </section>
 
-      {state.kind === "error" && (
-        <p className="flex items-center gap-2 text-[14px] leading-[20px] text-signal">
-          <IconAlert />
-          {state.message}
-        </p>
-      )}
+      {/* Visual Breakdown Graphs */}
+      <section aria-label="Cost breakdown charts" className="grid grid-cols-1 gap-8 lg:grid-cols-2">
+        <WasteChart
+          loopWasteUsd={report ? report.total_waste_usd : null}
+          overspendUsd={report ? report.total_overspend_usd : null}
+        />
+        <div className="rounded-panel border border-hairline bg-surface p-6">
+          <ModelSpendChart tiers={analytics?.tiers ?? []} />
+        </div>
+      </section>
 
-      {state.kind === "ready" && !report && (
-        <p className="text-[14px] leading-[20px] text-muted">
-          No report for {agent}. Run an audit first.
-        </p>
-      )}
+      {/* Narrative Brief + Shareable Savings Card */}
+      <div className="grid grid-cols-1 gap-8 lg:grid-cols-12 lg:items-start">
+        <section
+          aria-labelledby="brief-heading"
+          className="rounded-card border border-hairline bg-surface p-6 lg:col-span-7"
+        >
+          <div className="mb-4 flex flex-wrap items-baseline justify-between gap-2 border-b border-hairline pb-4">
+            <h2 id="brief-heading" className="text-[18px] font-semibold text-ink">
+              Autopsy brief: <span className="font-mono">{agent}</span>
+            </h2>
+            {report?.created_at && (
+              <span className="font-mono text-[12px] text-muted">
+                {new Date(report.created_at).toLocaleString()}
+              </span>
+            )}
+          </div>
 
-      {report && (
-        <article className="report-markdown max-w-[720px]">
-          <ReactMarkdown remarkPlugins={[remarkGfm]}>
-            {report.markdown}
-          </ReactMarkdown>
-        </article>
-      )}
+          {state.kind === "loading" && (
+            <p className="text-[14px] leading-[20px] text-muted">Loading report.</p>
+          )}
 
-      <SavingsCard analytics={analytics} />
+          {state.kind === "error" && (
+            <p className="flex items-center gap-2 text-[14px] leading-[20px] text-signal">
+              <IconAlert />
+              {state.message}
+            </p>
+          )}
+
+          {state.kind === "ready" && !report && (
+            <div className="space-y-4 py-4">
+              <p className="text-[14px] leading-[20px] text-muted">
+                No report generated for <span className="font-mono text-ink">{agent}</span> yet.
+              </p>
+              <Link
+                to="/audit"
+                className="inline-flex min-h-[36px] items-center gap-2 rounded-lg bg-ink px-4 py-2 text-[13px] font-medium text-surface transition-opacity hover:opacity-90"
+              >
+                Run autopsy in Cost audit
+                <IconArrowRight />
+              </Link>
+            </div>
+          )}
+
+          {report && (
+            <article className="report-markdown max-w-none">
+              <ReactMarkdown remarkPlugins={[remarkGfm]}>
+                {report.markdown}
+              </ReactMarkdown>
+            </article>
+          )}
+        </section>
+
+        <div className="lg:col-span-5">
+          <SavingsCard analytics={analytics} />
+        </div>
+      </div>
 
       {confirmReset && (
         <div

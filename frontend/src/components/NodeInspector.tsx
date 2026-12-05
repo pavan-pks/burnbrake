@@ -81,8 +81,8 @@ function Toggle({
         }`}
       >
         <span
-          className={`absolute top-1 h-4 w-4 rounded-full bg-surface transition-all ${
-            checked ? "left-5" : "left-1"
+          className={`absolute left-1 top-1 h-4 w-4 rounded-full bg-surface transition-transform ${
+            checked ? "translate-x-4" : "translate-x-0"
           }`}
         />
       </span>
@@ -399,10 +399,12 @@ export default function NodeInspector({
               className="mt-2 h-2 w-full overflow-hidden rounded-lg bg-hairline"
             >
               <div
-                className={`h-full rounded-lg transition-[width] duration-300 ${
+                className={`h-full w-full origin-left rounded-lg transition-transform duration-300 ${
                   overCap ? "bg-signal" : "bg-ink"
                 }`}
-                style={{ width: `${budgetPct}%` }}
+                style={{
+                  transform: `scaleX(${Math.min(100, Math.max(0, budgetPct)) / 100})`,
+                }}
               />
             </div>
           </div>

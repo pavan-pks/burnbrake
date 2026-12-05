@@ -61,7 +61,7 @@ export default function WasteChart({
         id="waste-chart-heading"
         className="text-[18px] font-semibold leading-[24px] text-ink"
       >
-        Waste Breakdown
+        Waste breakdown
       </h2>
 
       <div className="mt-6 h-64">
@@ -70,13 +70,13 @@ export default function WasteChart({
         ) : !measuredAny ? (
           <div className="flex h-full items-center">
             <p className="text-[14px] leading-[20px] text-muted">
-              Not measured — the audit stage did not run.
+              Not measured: the audit stage did not run.
             </p>
           </div>
         ) : !hasWaste && !measuredAll ? (
           <div className="flex h-full items-center">
             <p className="text-[14px] leading-[20px] text-muted">
-              Partial — one stage did not run, so this total is incomplete.
+              Partial: one stage did not run, so this total is incomplete.
             </p>
           </div>
         ) : !hasWaste ? (
