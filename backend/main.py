@@ -15,11 +15,13 @@ litellm.drop_params = True
 from agents.schemas import BurnBrakeState
 from database import (
     apply_fix_policy,
+    get_all_agents,
     get_all_calls,
     get_latest_report,
     get_metrics,
     init_db,
     reset_policy,
+    upsert_policy,
 )
 from graph import audit_graph
 from proxy import router as proxy_router
@@ -59,6 +61,14 @@ class AuditRequest(BaseModel):
     lookback_hours: int = 24
 
 
+class PolicyUpdateRequest(BaseModel):
+    is_paused: bool = False
+    budget_limit_usd: float = 1.0
+    rate_limit_rpm: int = 30
+    circuit_open: bool = False
+    auto_downgrade: bool = False
+
+
 @app.get("/")
 def health_check():
     return {"status": "online", "service": "BurnBrake"}
@@ -72,6 +82,11 @@ def api_metrics():
 @app.get("/api/calls")
 def api_calls(limit: int = Query(default=30, ge=1, le=200)):
     return get_all_calls(limit=limit)
+
+
+@app.get("/api/agents")
+def api_agents():
+    return get_all_agents()
 
 
 @app.post("/api/demo/trigger")
@@ -111,6 +126,19 @@ def api_get_report(agent_id: str):
             detail=f"No audit report found for agent '{agent_id}'. Run POST /api/audit first.",
         )
     return report
+
+
+@app.put("/api/policies/{agent_id}")
+def api_put_policy(agent_id: str, body: PolicyUpdateRequest):
+    updated = upsert_policy(
+        agent_id=agent_id,
+        is_paused=body.is_paused,
+        budget_limit_usd=body.budget_limit_usd,
+        rate_limit_rpm=body.rate_limit_rpm,
+        circuit_open=body.circuit_open,
+        auto_downgrade=body.auto_downgrade,
+    )
+    return {"status": "updated", **updated}
 
 
 @app.post("/api/policies/{agent_id}/apply")
