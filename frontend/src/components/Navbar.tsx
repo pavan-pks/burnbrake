@@ -1,7 +1,6 @@
-"use client";
 
-import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { Link, useLocation } from "react-router-dom";
+
 import { useCallback, useEffect, useState } from "react";
 import { IconMoon, IconSun } from "@/components/icons";
 import { checkHealth } from "@/lib/api";
@@ -18,7 +17,7 @@ type Theme = "light" | "dark";
 type Connection = "checking" | "online" | "waking";
 
 export default function Navbar() {
-  const pathname = usePathname();
+  const { pathname } = useLocation();
   const [connection, setConnection] = useState<Connection>("checking");
   const [theme, setTheme] = useState<Theme>("light");
 
@@ -79,7 +78,7 @@ export default function Navbar() {
       <div className="mx-auto max-w-page">
         <nav className="flex h-16 w-full items-center justify-between gap-4 px-4 sm:px-6">
           <Link
-            href="/"
+            to="/"
             className="text-[18px] font-bold leading-[24px] tracking-[-0.02em] text-ink"
           >
             BurnBrake
@@ -93,7 +92,7 @@ export default function Navbar() {
                 return (
                   <li key={link.href}>
                     <Link
-                      href={link.href}
+                      to={link.href}
                       aria-current={active ? "page" : undefined}
                       className={`text-[14px] leading-[20px] transition-colors ${
                         active ? "font-medium text-ink" : "text-muted hover:text-ink"
