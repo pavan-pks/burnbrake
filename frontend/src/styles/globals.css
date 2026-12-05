@@ -18,6 +18,15 @@
     --muted: #6a6a6a;
     --signal: #d9381e;
     color-scheme: light;
+
+    /*
+     * Next.js used to inject these names via its font loader. Fontsource
+     * registers the families under their real names, so point the design
+     * tokens at those instead — every `.font-sans` / `.font-mono` utility
+     * resolves through these two variables and never mentions a font name.
+     */
+    --font-geist-sans: "Geist Sans", "Geist", system-ui, sans-serif;
+    --font-geist-mono: "Geist Mono", ui-monospace, monospace;
   }
 
   .dark {

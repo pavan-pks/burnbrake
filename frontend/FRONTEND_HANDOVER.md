@@ -1,6 +1,6 @@
 # BurnBrake — Frontend Handover
 
-Everything in this document refers to the Next.js frontend in `frontend/`. The
+Everything in this document refers to the Vite frontend in `frontend/`. The
 document is written for whoever inherits this code next: what exists, why it is
 built the way it is, and the handful of places where the implementation does
 **not** satisfy the original design brief so nobody discovers them by surprise.
@@ -34,8 +34,10 @@ npm run dev                          # http://localhost:3000
 ```
 
 ```bash
-npm run build   # production build; must finish with zero TS + zero ESLint errors
-npm run lint    # next lint
+npm run build   # tsc --noEmit, then vite build -> dist/
+npm run typecheck   # tsc --noEmit on its own
+npm run lint    # eslint
+npm run preview # serve the built dist/ on :3000
 ```
 
 ---
@@ -49,42 +51,43 @@ example, and five `.gitkeep` placeholders. The `package-lock.json` is committed
 
 ```
 frontend/
-├── package.json                 Next 14.2.x, React 18, TS 5.9, Tailwind 3.4
+├── package.json                 Vite 5.4.x, React 18, TS 5.9, Tailwind 3.4
 ├── package-lock.json            committed; use `npm ci`
-├── tsconfig.json                strict, `@/*` → `./*` path alias
-├── next.config.mjs              reactStrictMode only, nothing clever
+├── tsconfig.json                strict, `@/*` -> `./src/*` path alias
+├── vite.config.ts               react plugin, @ alias, dev+preview on :3000
+├── index.html                   SPA shell + the blocking theme script
 ├── postcss.config.mjs           tailwind + autoprefixer
 ├── tailwind.config.ts           design tokens (see §4)
-├── .eslintrc.json               next/core-web-vitals
-├── .env.local.example           NEXT_PUBLIC_API_URL
+├── .eslintrc.json               typescript-eslint + react-hooks
+├── .env.local.example           VITE_API_URL
 │
-├── app/
-│   ├── layout.tsx               Geist, Navbar, page rail, simulation notice
-│   ├── globals.css              tokens, reveal utility, React Flow skin, report typography
-│   ├── page.tsx                 Page 1 — Live Monitor
-│   ├── audit/page.tsx           Page 2 — Audit Lab
-│   └── report/page.tsx          Page 3 — Autopsy Report
-│
-├── components/
-│   ├── Navbar.tsx               brand, 3 links, health dot
-│   ├── SpendTicker.tsx          3 unboxed figures
-│   ├── CustomPromptBox.tsx      judge prompt tester + 429 halt state
-│   ├── CallLogTable.tsx         borderless table, hover "Inspect", 32px dialog
-│   ├── AgentGraph.tsx           gateway canvas (agents -> gateway -> models)
-│   ├── NodeInspector.tsx        right-hand agent policy panel
-│   ├── WasteChart.tsx           two-bar loop vs overspend
-│   └── icons.tsx                Reicon-spec inline SVG wrappers
-│
-└── lib/
-    └── api.ts                   the ONLY network layer (492 lines)
+├── src/
+│   ├── main.tsx                 createRoot, BrowserRouter, Fontsource CSS
+│   ├── App.tsx                  routes (/ , /audit , /report), lazy-split
+│   ├── vite-env.d.ts            typed import.meta.env
+│   ├── styles/globals.css       tokens, reveal utility, React Flow skin, report type
+│   ├── pages/
+│   │   ├── Monitor.tsx          Page 1 — Live Monitor
+│   │   ├── Audit.tsx            Page 2 — Audit Lab
+│   │   └── Report.tsx           Page 3 — Autopsy Report
+│   ├── components/
+│   │   ├── Navbar.tsx           brand, 3 links, theme toggle, health dot
+│   │   ├── SpendTicker.tsx      5 unboxed figures
+│   │   ├── CustomPromptBox.tsx  judge prompt tester + 429 halt state
+│   │   ├── CallLogTable.tsx     borderless table, hover "Inspect", 32px dialog
+│   │   ├── AgentGraph.tsx       gateway canvas (agents -> gateway -> models)
+│   │   ├── NodeInspector.tsx    right-hand agent policy panel
+│   │   ├── WasteChart.tsx       two-bar loop vs overspend
+│   │   ├── BurnPreventedChart.tsx  cumulative burn vs prevented area chart
+│   │   ├── AgentBudgetChart.tsx    spend vs cap bars + model tier split
+│   │   └── icons.tsx            Reicon-spec inline SVG wrappers
+│   └── lib/
+│       ├── api.ts               the ONLY network layer
+│       └── chartTheme.ts        reads CSS vars for Recharts/React Flow
+
 ```
 
 Approximate size: ~1,100 lines of TSX, 492 lines of API client, 227 lines of CSS.
-
-The original scaffold's `.gitkeep` placeholders (`app/.gitkeep`,
-`app/audit/.gitkeep`, `app/report/.gitkeep`, `components/.gitkeep`,
-`lib/.gitkeep`) are still tracked and now redundant — harmless, delete them
-whenever you like.
 
 ---
 
@@ -92,10 +95,11 @@ whenever you like.
 
 ### Geist
 
-Geist is self-hosted through the `geist` npm package, not `next/font/google`.
+Geist is self-hosted through Fontsource (`@fontsource/geist-sans` and
+`@fontsource/geist-mono`), not fetched from Google Fonts.
 
 ```tsx
-// app/layout.tsx
+// index.html (inline, before first paint)
 import { GeistSans } from "geist/font/sans";
 import { GeistMono } from "geist/font/mono";
 
@@ -103,23 +107,25 @@ import { GeistMono } from "geist/font/mono";
   <body className="font-sans ...">
 ```
 
-The package exposes `--font-geist-sans` / `--font-geist-mono` CSS variables;
-`tailwind.config.ts` maps `font-sans` and `font-mono` onto them. Geist Sans is
+Fontsource registers the families as `Geist Sans` and `Geist Mono`. `globals.css`
+points `--font-geist-sans` / `--font-geist-mono` at those names, and
+`tailwind.config.ts` maps `font-sans` and `font-mono` onto the variables — so no
+utility class ever names a font directly. Only the **latin** subset is imported
+(the cyrillic and greek faces would add ~200 kB of unused weight). Geist Sans is
 the default body face. Geist Mono is used deliberately and only for numbers and
 identifiers — ticker figures, tokens, latency, cost, agent IDs, model names,
 chart axes — so digits align and machine data reads as machine data.
 
-**Why not `next/font/google`:** Google Fonts is unreachable from the sandbox
-build environment, which would make `npm run build` hang or fail. The `geist`
-package ships the woff2 files inside `node_modules`, so the build is fully
-offline and also faster at runtime. If you would rather use
-`next/font/google`, swapping it in is a two-line change in `layout.tsx` — the CSS
-variable names are identical — but verify the build host can reach Google first.
+**Why self-hosted:** Google Fonts is unreachable from the sandbox build
+environment, which would make `npm run build` hang or fail. Fontsource ships the
+woff2 files inside `node_modules`, so the build is fully offline, there is no
+third-party font request at runtime, and there is no layout shift on first
+paint.
 
 ### Reicon
 
 `@reicon/react` **is not published on npm** (the registry returns 404). The
-brief allowed a fallback, so `components/icons.tsx` hand-writes the seven glyphs
+brief allowed a fallback, so `src/components/icons.tsx` hand-writes the glyphs
 the UI actually needs, matching Reicon's spec exactly:
 
 - transparent `24 × 24` frame
@@ -150,7 +156,7 @@ Defined once as Tailwind tokens and mirrored as CSS custom properties in
 `bg-signal`) rather than raw hex. The exceptions are library props that take a
 literal colour string and cannot read a CSS variable — Recharts `Cell` fills,
 `stroke`, `tick`, `contentStyle`, and `LabelList` fills, plus React Flow's
-`<Background color>`. Those hex values live in `app/page.tsx`,
+`<Background color>`. Those hex values live in `src/pages/Monitor.tsx`,
 `components/WasteChart.tsx`, and `components/AgentGraph.tsx` and are the only
 place a palette change needs a second edit.
 
@@ -263,7 +269,7 @@ Secondary controls are invisible until the user's intent is aimed at the area
 that owns them. Implementation is two CSS layers, no JS:
 
 ```css
-/* app/globals.css */
+/* src/styles/globals.css */
 .reveal {
   opacity: 0;
   transition: opacity 160ms ease;
@@ -283,7 +289,7 @@ Current usages:
 | Control | Trigger | File |
 | --- | --- | --- |
 | Row `Inspect` button | call-log row hover, or the row receiving focus | `CallLogTable.tsx` |
-| `Reset` policy control | hovering/focusing the `Protection Active` group | `app/report/page.tsx` |
+| `Reset` policy control | hovering/focusing the `Protection Active` group | `src/pages/Report.tsx` |
 
 Two details worth preserving if you extend this: the focus path matters more
 than the hover path (keyboard users must never be locked out of a hidden
@@ -323,21 +329,21 @@ component rather than per page:
 
 ---
 
-## 7. `NEXT_PUBLIC_API_URL` wiring
+## 7. `VITE_API_URL` wiring
 
 The client reads the base URL once, at module scope, and strips any trailing
 slash so path joins are always safe:
 
 ```ts
-// lib/api.ts
+// src/lib/api.ts
 export const API_BASE_URL = (
-  process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000"
+  import.meta.env.VITE_API_URL || "http://localhost:8000"
 ).replace(/\/+$/, "");
 ```
 
-Every request in the app goes through `lib/api.ts`. There is no `fetch` call
-anywhere else in `components/` or `app/`; that is what makes the API contract a
-single, reviewable surface.
+Every request in the app goes through `src/lib/api.ts`. There is no `fetch`
+call anywhere else in `src/`; that is what makes the API contract a single,
+reviewable surface.
 
 ### Environments
 
@@ -348,7 +354,7 @@ single, reviewable surface.
 
 `.env.local.example` is tracked and carries the local value. `.env`,
 `.env.local`, and `.env.*.local` are gitignored — never commit real values.
-Because the variable is `NEXT_PUBLIC_*`, it is inlined into the client bundle at
+Because the variable is `VITE_*`, it is inlined into the client bundle at
 **build** time: changing it requires a rebuild/redeploy, not just a restart.
 
 ### Timeouts, chosen around Render cold starts
@@ -395,6 +401,35 @@ stack up a queue of overlapping requests.
 | `resetPolicy(agentId)` | `POST /api/policies/{id}/reset` | `{ status, agent_id }` |
 | `getAgents()` | `GET /api/agents` → **falls back to `/api/metrics.by_agent`** | canvas population |
 | `saveAgentPolicy(id, draft)` | `PUT /api/policies/{id}` | gateway policy save |
+| `getDashboard(limit = 200)` | `GET /api/dashboard` → **falls back to the split endpoints** | the Monitor's single poll |
+
+### `GET /api/dashboard` — one poll, one round-trip
+
+The Monitor polls every 3 s. Hitting `/api/metrics`, `/api/calls`,
+`/api/analytics` and `/api/agents` separately would mean four Postgres
+round-trips per tick per client, so `getDashboard()` asks for a single combined
+payload:
+
+```json
+{ "metrics": {...}, "calls": [...], "analytics": {...}, "agents": [...] }
+```
+
+Every field is treated as optional and re-normalised through the same helpers
+the split endpoints use, so switching between combined and split fetching cannot
+produce different numbers. If the route is absent (it is today) or returns no
+calls, the client transparently falls back to `getCalls` + `getAgents` and
+derives analytics locally.
+
+`getDashboard()` also returns `combined: boolean` so the page can tell which
+path served the data.
+
+### Missing-route memory
+
+`/api/dashboard`, `/api/analytics` and `/api/agents` may not exist on a given
+backend. Probing one every 3 s would mean a 404 on the wire and in the console
+forever, so `requestOptional()` remembers a **404** for the life of the page and
+skips the probe afterwards. A network error is deliberately *not* remembered: it
+is a transport problem, not a missing route, and must be retried.
 
 ### Gateway endpoints — same caveat as `resetPolicy`
 
@@ -495,6 +530,6 @@ This was verified against a mock backend returning empty payloads.
    safe triangle as described in §6 — it is currently absent because no such
    menu exists.
 
-Runtime: Next.js 14 (App Router) · React 18 · TypeScript 5.9 (strict) ·
+Runtime: Vite 5 · React 18 (SPA, React Router 6) · TypeScript 5.9 (strict) ·
 Tailwind 3.4 · Recharts 3 · React Flow 12 · react-markdown 10 with remark-gfm ·
 Geist 1.9.

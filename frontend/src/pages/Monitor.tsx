@@ -1,4 +1,4 @@
-"use client";
+
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import AgentBudgetChart from "@/components/AgentBudgetChart";
@@ -8,8 +8,7 @@ import CustomPromptBox from "@/components/CustomPromptBox";
 import SpendTicker from "@/components/SpendTicker";
 import { IconBolt } from "@/components/icons";
 import {
-  deriveAnalytics,
-  getCalls,
+  getDashboard,
   triggerDemo,
   type Analytics,
   type CallRecord,
@@ -29,11 +28,12 @@ export default function MonitorPage() {
     inFlight.current = true;
     try {
       // One request feeds the KPI strip, both charts and the table, so the
-      // numbers on screen can never disagree with each other.
-      const feed = await getCalls(FEED_LIMIT);
-      const derived = await deriveAnalytics(feed);
-      setCalls(feed.slice(0, 30));
-      setAnalytics(derived);
+      // numbers on screen can never disagree with each other. `getDashboard`
+      // prefers the combined /api/dashboard route and falls back to the split
+      // endpoints, so this path works against either backend.
+      const payload = await getDashboard(FEED_LIMIT);
+      setCalls(payload.calls.slice(0, 30));
+      setAnalytics(payload.analytics);
     } catch {
       /* Polling recovers on the next tick. */
     } finally {

@@ -1,6 +1,6 @@
-"use client";
 
-import Link from "next/link";
+
+import { Link } from "react-router-dom";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import AgentGraph from "@/components/AgentGraph";
 import NodeInspector from "@/components/NodeInspector";
@@ -182,7 +182,7 @@ export default function AuditPage() {
       <div className="flex flex-wrap items-center justify-between gap-8">
         <h1 className="text-[18px] font-semibold leading-[24px] text-ink">Audit</h1>
         <Link
-          href="/report"
+          to="/report"
           className="inline-flex items-center gap-2 text-[14px] leading-[20px] text-muted transition-colors hover:text-ink"
         >
           Report

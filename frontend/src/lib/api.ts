@@ -2,11 +2,11 @@
  * BurnBrake API client.
  *
  * Every network call in the UI goes through this module. The backend base URL
- * is read from NEXT_PUBLIC_API_URL and falls back to the local FastAPI server.
+ * is read from VITE_API_URL and falls back to the local FastAPI server.
  */
 
 export const API_BASE_URL = (
-  process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000"
+  import.meta.env.VITE_API_URL || "http://localhost:8000"
 ).replace(/\/+$/, "");
 
 /* -------------------------------------------------------------------------- */
@@ -539,7 +539,10 @@ function normalizeAgent(payload: unknown): Agent {
 
 /** Agents reported by the dedicated gateway endpoint. */
 export async function getAgentRegistry(): Promise<Agent[]> {
-  const payload = await request<unknown>("/api/agents");
+  const payload = await requestOptional<unknown>("/api/agents");
+  if (payload === null) {
+    throw new ApiError("GET /api/agents is not available", 404);
+  }
   const list = Array.isArray(payload) ? payload : asArray(asRecord(payload).agents);
   return list.map(normalizeAgent);
 }
@@ -699,7 +702,11 @@ function normalizeSeriesPoint(payload: unknown): TelemetryPoint {
  * would require replaying calls that were never made. It is returned as `null`
  * so the UI can say "unavailable" instead of showing a fabricated number.
  */
-export async function deriveAnalytics(calls: CallRecord[]): Promise<Analytics> {
+export async function deriveAnalytics(
+  calls: CallRecord[],
+  /** Reuse caps already fetched for this poll instead of asking again. */
+  capsOverride?: Record<string, number>,
+): Promise<Analytics> {
   const ordered = [...calls].sort(
     (a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime(),
   );
@@ -761,7 +768,7 @@ export async function deriveAnalytics(calls: CallRecord[]): Promise<Analytics> {
     }))
     .sort((a, b) => b.tokens - a.tokens);
 
-  const caps = await loadCaps();
+  const caps = capsOverride ?? (await loadCaps());
 
   return {
     total_burn_usd: Number(running.toFixed(6)),
@@ -793,15 +800,42 @@ async function loadCaps(): Promise<Record<string, number>> {
 }
 
 /**
+ * Routes the backend is known not to implement.
+ *
+ * Several optional endpoints (`/api/dashboard`, `/api/analytics`,
+ * `/api/agents`) may be absent depending on which backend is deployed. Probing
+ * one on every poll would mean a 404 every three seconds in the console and on
+ * the wire, so a 404 is remembered for the life of the page and the probe is
+ * skipped from then on. A network failure is *not* remembered — that is a
+ * transport problem, not a missing route, and must be retried.
+ */
+const missingRoutes = new Set<string>();
+
+async function requestOptional<T>(path: string): Promise<T | null> {
+  if (missingRoutes.has(path)) return null;
+  try {
+    return await request<T>(path);
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 404) {
+      missingRoutes.add(path);
+    }
+    return null;
+  }
+}
+
+/**
  * Prefers a real analytics endpoint and falls back to derivation.
  * When `/api/analytics` ships, its numbers win with no UI change.
  */
-export async function getAnalytics(calls?: CallRecord[]): Promise<Analytics> {
+export async function getAnalytics(
+  calls?: CallRecord[],
+  caps?: Record<string, number>,
+): Promise<Analytics> {
   const source = calls ?? (await getCalls(200));
-  try {
-    const payload = await request<unknown>("/api/analytics");
+  const payload = await requestOptional<unknown>("/api/analytics");
+  if (payload !== null) {
     const record = asRecord(payload);
-    const derived = await deriveAnalytics(source);
+    const derived = await deriveAnalytics(source, caps);
     return {
       ...derived,
       total_burn_usd: asNumber(record.total_burn_usd, derived.total_burn_usd),
@@ -822,9 +856,10 @@ export async function getAnalytics(calls?: CallRecord[]): Promise<Analytics> {
         ? asArray(record.tiers).map(normalizeTier)
         : derived.tiers,
     };
-  } catch {
-    return deriveAnalytics(source);
   }
+
+  // No analytics endpoint on this backend: derive everything from the feed.
+  return deriveAnalytics(source, caps);
 }
 
 /** Cheap vs premium tier split, for the model breakdown strip. */
@@ -841,4 +876,128 @@ export function tierSplit(tiers: ModelTier[]): {
     bucket.models.push(tier.model);
   }
   return { premium, cheap };
+}
+
+/* -------------------------------------------------------------------------- */
+/* Combined dashboard feed                                                    */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * One poll payload for the whole Monitor page.
+ *
+ * The backend exposes `GET /api/dashboard` (metrics + calls + analytics +
+ * agents in a single response, behind a short TTL cache) so a poll costs one
+ * round-trip instead of four. That route is not in the backend that ships
+ * today, so every field is optional here and the Monitor falls back to the
+ * individual endpoints when the combined call is unavailable.
+ */
+export type DashboardPayload = {
+  metrics: MetricsResponse;
+  /** Already normalised to `CallRecord`, ready for the table and charts. */
+  calls: CallRecord[];
+  /** Derived locally from `calls`; the server response carries no analytics. */
+  analytics: Analytics;
+  /** Empty when `GET /api/agents` is not available. */
+  agents: Agent[];
+  /** True when the combined endpoint answered, false when the fallback ran. */
+  combined: boolean;
+};
+
+/** Shape the backend will return, before normalisation. */
+function normalizeDashboard(payload: unknown): {
+  metrics: MetricsResponse | null;
+  calls: CallRecord[] | null;
+  agents: Agent[] | null;
+} {
+  const record = asRecord(payload);
+  const metricsRecord = asRecord(record.metrics);
+  const metrics =
+    Object.keys(metricsRecord).length > 0 ? normalizeMetrics(metricsRecord) : null;
+
+  const callsRaw = record.calls;
+  const calls = Array.isArray(callsRaw) ? callsRaw.map(normalizeCall) : null;
+
+  const agentsRaw = record.agents;
+  const agents = Array.isArray(agentsRaw) ? agentsRaw.map(normalizeAgent) : null;
+
+  return { metrics, calls, agents };
+}
+
+/**
+ * Fetches the whole dashboard in one request and falls back to the individual
+ * endpoints if the combined route is missing or errors.
+ *
+ * The fallback path deliberately reuses the same normalisers, so switching
+ * between combined and split fetching cannot produce different numbers.
+ */
+export async function getDashboard(limit = 200): Promise<DashboardPayload> {
+  try {
+    const payload = await requestOptional<unknown>(`/api/dashboard?limit=${limit}`);
+    if (payload !== null) {
+      const { metrics, calls, agents } = normalizeDashboard(payload);
+      // A response with no calls in it is not a usable dashboard, so treat it
+      // as a miss and let the caller take the split-endpoint path instead.
+      if (calls && calls.length > 0) {
+        const caps = (agents ?? []).reduce<Record<string, number>>((acc, agent) => {
+          if (agent.budget_cap_usd > 0) acc[agent.agent_id] = agent.budget_cap_usd;
+          return acc;
+        }, {});
+        return {
+          metrics: metrics ?? metricsFromCalls(calls),
+          calls,
+          analytics: await getAnalytics(calls, caps),
+          agents: agents ?? [],
+          combined: true,
+        };
+      }
+    }
+  } catch {
+    /* Fall through to the split endpoints. */
+  }
+
+  // Fetch the registry and the feed once. Both the agent list and the budget
+  // caps come out of that single registry read, so a poll never asks the same
+  // endpoint twice.
+  const [calls, agents] = await Promise.all([
+    getCalls(limit),
+    getAgents().catch((): Agent[] => []),
+  ]);
+  const caps = agents.reduce<Record<string, number>>((acc, agent) => {
+    if (agent.budget_cap_usd > 0) acc[agent.agent_id] = agent.budget_cap_usd;
+    return acc;
+  }, {});
+  const analytics = await getAnalytics(calls, caps);
+  return {
+    metrics: metricsFromCalls(calls),
+    calls,
+    analytics,
+    agents,
+    combined: false,
+  };
+}
+
+/** Aggregates a call feed into the metrics shape, used by the fallback path. */
+function metricsFromCalls(calls: CallRecord[]): MetricsResponse {
+  const byAgent = new Map<string, AgentSpend>();
+  let totalSpend = 0;
+  for (const call of calls) {
+    totalSpend += call.cost_usd;
+    const entry = byAgent.get(call.agent_id) ?? {
+      agent_id: call.agent_id,
+      spend_usd: 0,
+      calls: 0,
+    };
+    entry.spend_usd += call.cost_usd;
+    entry.calls += 1;
+    byAgent.set(call.agent_id, entry);
+  }
+  return {
+    total_spend_usd: Number(totalSpend.toFixed(6)),
+    total_calls: calls.length,
+    // `CallRecord` carries no blocked flag and the table only ever sees the
+    // most recent slice, so a real count has to come from /api/metrics. Zero
+    // here means "not known from this source", never "nothing was blocked".
+    blocked_calls: 0,
+    by_agent: [...byAgent.values()].sort((a, b) => b.spend_usd - a.spend_usd),
+  };
 }
