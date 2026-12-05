@@ -38,8 +38,14 @@ export default function App() {
 
   return (
     <>
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-lg focus:bg-ink focus:px-4 focus:py-2 focus:text-[14px] focus:font-medium focus:text-surface"
+      >
+        Skip to main content
+      </a>
       <Navbar />
-      <main className="mx-auto w-full max-w-page px-4 pb-24 pt-8 sm:px-6">
+      <main id="main-content" tabIndex={-1} className="mx-auto w-full max-w-page px-4 pb-24 pt-8 focus:outline-none sm:px-6">
         <Suspense fallback={<RouteFallback />}>
           <Routes>
             <Route path="/" element={<Monitor />} />

@@ -77,7 +77,7 @@ export default function Navbar() {
   return (
     <header className="sticky top-0 z-30 border-b border-hairline bg-paper/95 backdrop-blur">
       <div className="mx-auto max-w-page">
-        <nav className="flex h-16 w-full items-center justify-between gap-4 px-4 sm:px-6">
+        <nav aria-label="Primary" className="flex h-16 w-full items-center justify-between gap-4 px-4 sm:px-6">
           <div className="flex items-center gap-6 sm:gap-8">
             <Link
               to="/"

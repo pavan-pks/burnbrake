@@ -12,6 +12,7 @@ export default function AgentControlStrip({
   workbenchEnabled,
 }: AgentControlStripProps) {
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   if (agents.length === 0) {
     return null;
@@ -19,6 +20,7 @@ export default function AgentControlStrip({
 
   const togglePause = async (agent: Agent) => {
     setBusyId(agent.agent_id);
+    setActionError(null);
     try {
       await saveAgentPolicy(agent.agent_id, {
         is_paused: !agent.is_paused,
@@ -28,6 +30,8 @@ export default function AgentControlStrip({
         auto_downgrade: agent.auto_downgrade,
       });
       await refreshDashboard();
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : "Failed to update pause state");
     } finally {
       setBusyId(null);
     }
@@ -35,6 +39,7 @@ export default function AgentControlStrip({
 
   const toggleDowngrade = async (agent: Agent) => {
     setBusyId(agent.agent_id);
+    setActionError(null);
     try {
       await saveAgentPolicy(agent.agent_id, {
         is_paused: agent.is_paused,
@@ -44,6 +49,8 @@ export default function AgentControlStrip({
         auto_downgrade: !agent.auto_downgrade,
       });
       await refreshDashboard();
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : "Failed to update auto-downgrade");
     } finally {
       setBusyId(null);
     }
@@ -51,9 +58,12 @@ export default function AgentControlStrip({
 
   const onResetBreaker = async (agent: Agent) => {
     setBusyId(agent.agent_id);
+    setActionError(null);
     try {
       await resetPolicy(agent.agent_id);
       await refreshDashboard();
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : "Failed to reset circuit breaker");
     } finally {
       setBusyId(null);
     }
@@ -74,6 +84,12 @@ export default function AgentControlStrip({
             : "Guardrails off — enable in header to enforce"}
         </span>
       </div>
+
+      {actionError && (
+        <p role="alert" className="text-[13px] font-medium text-signal">
+          {actionError}
+        </p>
+      )}
 
       <div className="overflow-x-auto rounded-card border border-hairline bg-surface">
         <table className="w-full min-w-[680px] text-left text-[14px] leading-[20px]">
@@ -128,6 +144,8 @@ export default function AgentControlStrip({
                       <button
                         type="button"
                         disabled={busy}
+                        aria-label={`Toggle auto-downgrade for ${agent.agent_id}`}
+                        aria-pressed={agent.auto_downgrade}
                         onClick={() => void toggleDowngrade(agent)}
                         className={`rounded-lg border px-3 py-1 font-mono text-[12px] transition-colors disabled:opacity-40 ${
                           agent.auto_downgrade
@@ -140,6 +158,8 @@ export default function AgentControlStrip({
                       <button
                         type="button"
                         disabled={busy}
+                        aria-label={`${agent.is_paused ? "Resume" : "Pause"} ${agent.agent_id}`}
+                        aria-pressed={agent.is_paused}
                         onClick={() => void togglePause(agent)}
                         className={`rounded-lg border px-3 py-1 font-mono text-[12px] transition-colors disabled:opacity-40 ${
                           agent.is_paused
@@ -153,6 +173,7 @@ export default function AgentControlStrip({
                         <button
                           type="button"
                           disabled={busy}
+                          aria-label={`Reset circuit breaker for ${agent.agent_id}`}
                           onClick={() => void onResetBreaker(agent)}
                           className="rounded-lg border border-signal px-3 py-1 font-mono text-[12px] text-signal transition-colors hover:bg-signal/10 disabled:opacity-40"
                         >

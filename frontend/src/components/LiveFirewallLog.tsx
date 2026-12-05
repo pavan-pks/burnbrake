@@ -59,6 +59,9 @@ export default function LiveFirewallLog({
 
       <div
         ref={containerRef}
+        role="log"
+        aria-live="polite"
+        aria-label="Firewall execution log"
         className="h-56 overflow-y-auto rounded-card border border-hairline bg-surface p-4 font-mono text-[12px] leading-[20px]"
       >
         {logs.length === 0 ? (

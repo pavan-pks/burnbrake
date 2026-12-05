@@ -47,6 +47,7 @@ export default function MonitorPage() {
   const [showConnect, setShowConnect] = useState(false);
   const [speed, setSpeed] = useState<ReplaySpeed>("1x");
   const [run, setRun] = useState<ReplayBreakdown | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   const isEmptyState =
     calls.length === 0 && agents.length === 0 && !continuousRunning;
@@ -54,6 +55,7 @@ export default function MonitorPage() {
   const onToggleContinuous = async () => {
     if (streamBusy) return;
     setStreamBusy(true);
+    setActionError(null);
     try {
       if (continuousRunning) {
         await stopDemoStream();
@@ -61,8 +63,8 @@ export default function MonitorPage() {
         await startDemoStream(speed);
       }
       await refreshDashboard();
-    } catch {
-      /* SSE updates state cleanly. */
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : "Failed to toggle stream");
     } finally {
       setStreamBusy(false);
     }
@@ -71,6 +73,7 @@ export default function MonitorPage() {
   const onSimulateBatch = async () => {
     if (simulating) return;
     setSimulating(true);
+    setActionError(null);
     setRun(null);
     try {
       const res = await triggerDemo(speed);
@@ -92,8 +95,8 @@ export default function MonitorPage() {
       } else {
         setRun(summarizeReplay(calls));
       }
-    } catch {
-      /* SSE / refresh recovers cleanly. */
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : "Simulation batch failed");
     } finally {
       setSimulating(false);
     }
@@ -102,12 +105,13 @@ export default function MonitorPage() {
   const onReset = async () => {
     if (resetting || simulating) return;
     setResetting(true);
+    setActionError(null);
     try {
       await resetDemo();
       setRun(null);
       await refreshDashboard();
-    } catch {
-      /* Ignore transient errors. */
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : "Reset failed");
     } finally {
       setResetting(false);
     }
@@ -158,6 +162,12 @@ export default function MonitorPage() {
           </button>
         </div>
       </div>
+
+      {actionError && (
+        <p role="alert" className="rounded-lg border border-signal/40 bg-surface px-4 py-3 text-[13px] font-medium text-signal">
+          {actionError}
+        </p>
+      )}
 
       {(isEmptyState || showConnect) && (
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-5">
@@ -265,6 +275,12 @@ export default function MonitorPage() {
           </button>
         </div>
       </div>
+
+      {actionError && (
+        <p role="alert" className="rounded-lg border border-signal/40 bg-surface px-4 py-3 text-[13px] font-medium text-signal">
+          {actionError}
+        </p>
+      )}
 
       {run && run.total > 0 && (
         <section aria-labelledby="run-breakdown-heading" className="animate-bb-fade-up">

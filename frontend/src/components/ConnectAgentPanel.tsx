@@ -86,6 +86,8 @@ resp = client.chat.completions.create(
           <span>Agent ID</span>
           <input
             type="text"
+            required
+            minLength={1}
             value={agentId}
             onChange={(e) => setAgentId(e.target.value)}
             className="w-full rounded-lg border border-hairline bg-paper px-3 py-2 font-mono text-[14px] text-ink focus:outline-none"
@@ -155,7 +157,7 @@ resp = client.chat.completions.create(
       </form>
 
       {savedNotice && (
-        <p className="font-mono text-[12px] text-ink">
+        <p role="status" aria-live="polite" className="font-mono text-[12px] text-ink">
           {savedNotice}
         </p>
       )}
