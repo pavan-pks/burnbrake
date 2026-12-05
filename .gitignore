@@ -38,3 +38,8 @@ Thumbs.db
 .idea/
 *.swp
 *.swo
+
+# Local agent skills & design scratch artifacts
+.agents/
+.hallmark/
+.vite/
