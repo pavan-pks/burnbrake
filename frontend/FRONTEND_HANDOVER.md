@@ -70,7 +70,8 @@ frontend/
 │   ├── SpendTicker.tsx          3 unboxed figures
 │   ├── CustomPromptBox.tsx      judge prompt tester + 429 halt state
 │   ├── CallLogTable.tsx         borderless table, hover "Inspect", 32px dialog
-│   ├── AgentGraph.tsx           React Flow path graph (3 nodes)
+│   ├── AgentGraph.tsx           gateway canvas (agents -> gateway -> models)
+│   ├── NodeInspector.tsx        right-hand agent policy panel
 │   ├── WasteChart.tsx           two-bar loop vs overspend
 │   └── icons.tsx                Reicon-spec inline SVG wrappers
 │
@@ -216,6 +217,46 @@ it.
 
 ---
 
+## 4a. Audit canvas and node inspector
+
+`/audit` was rebuilt as an n8n-style gateway canvas with a right-hand focus
+panel. It replaces the old two-pill agent selector; the flat pill selector is
+gone from this page.
+
+**Canvas (`components/AgentGraph.tsx`)** — agents fan out left into a central
+`BurnBrake Gateway` node, which feeds `LLM Models` on the right. Nodes are not
+draggable (pan/zoom only) so the graph cannot be left in a broken layout.
+
+- **Alarming** (stopped, circuit open, or spend ≥ cap) → vermilion border, dot,
+  and edge.
+- **Selected** → 2px ink ring with surface offset. Both can apply at once: an
+  agent can be *selected and alarming*, and the two signals compose rather than
+  one silently overriding the other (this was a real bug found in review).
+- Edges are `smoothstep`, 1.5px; non-selected edges drop to 35% opacity so the
+  selected path reads clearly.
+- `+ Register Agent` sits in a React Flow `<Panel>` top-left, not floating over
+  node content.
+
+**Inspector (`components/NodeInspector.tsx`)** — a single `aside` panel, 360px,
+inside the same surface as the canvas (no nested card). Sections separated by
+whitespace only:
+
+1. Service Status — `Active` / `Stopped` radio pair. `Stopped` is the kill
+   switch and is the one destructive control that earns the accent when
+   selected.
+2. Budget Cap — `$` input + `USD` suffix, live progress bar. Bar is ink under
+   cap, vermilion at/over cap; reads 74% for $0.893/$1.20 in the mock.
+3. Rate Limit — requests-per-minute input.
+4. Protection — Auto-Downgrade and Loop Breaker switches, `Save Policy`
+   (disabled until dirty), and a secondary `Reset`.
+5. Connect Real Agent — copyable `base_url` (from `API_BASE_URL`) and
+   `X-Agent-ID`, plus `Run Cost Autopsy` which calls `POST /api/audit` and
+   renders the result below the canvas.
+
+The panel body scrolls independently of its header, so a long panel never
+slides under the agent name. Numbers use tabular figures so live values do not
+jitter.
+
 ## 5. Intent-based (hover-revealed) controls
 
 Secondary controls are invisible until the user's intent is aimed at the area
@@ -352,6 +393,32 @@ stack up a queue of overlapping requests.
 | `getLatestReport(agentId)` | `GET /api/report/{id}` | `null` on 404 |
 | `applyFixes(agentId)` | `POST /api/policies/{id}/apply` | `{ status, agent_id }` |
 | `resetPolicy(agentId)` | `POST /api/policies/{id}/reset` | `{ status, agent_id }` |
+| `getAgents()` | `GET /api/agents` → **falls back to `/api/metrics.by_agent`** | canvas population |
+| `saveAgentPolicy(id, draft)` | `PUT /api/policies/{id}` | gateway policy save |
+
+### Gateway endpoints — same caveat as `resetPolicy`
+
+`GET /api/agents` and `PUT /api/policies/{agent_id}` are **not implemented** in
+`backend/main.py` on `origin/backend` or `origin/dev` (8 routes: health, metrics,
+calls, demo, audit, report, policies/apply, policies/reset). The
+`agent_policies` table also has no `status`, `budget_cap_usd`, or
+`rate_limit_rpm` columns — only `circuit_open` and `auto_downgrade`.
+
+The frontend therefore degrades rather than inventing data:
+
+- **Agents** — `getAgents()` tries `/api/agents`, and on failure derives the
+  canvas from `/api/metrics.by_agent`, so it shows real intercepted agents with
+  real spend. Budget/rate/protection fields read as `0`/off until the backend
+  supplies them.
+- **Save Policy** — `PUT` is sent as specified. When the route is absent the
+  panel shows the backend's own error ("Not found") in vermilion and does **not**
+  report success. Verified against a mock with the route removed.
+- **Register Agent** — adds a node to the canvas immediately (so the flow is
+  demonstrable) but is *not* persisted until `PUT` exists. Say so before demoing.
+
+`CORS` on the real backend is `allow_methods=["*"]`, so `PUT` preflights fine
+once the route exists — the blocked-PUT errors you may see locally are from a
+mock that only allowed GET/POST.
 
 ⚠️ **`resetPolicy` has no backend counterpart in `BLUEPRINT.txt`.** It appears
 only in the frontend brief. If the backend ships without
@@ -416,8 +483,10 @@ This was verified against a mock backend returning empty payloads.
 
 ## 11. Open items
 
-1. **Merge `arena/b909b9b5-burnbrake` → `frontend`.** All work sits on the
-   session branch; `origin/frontend` is still at the base commit.
+1. **Backend must add `GET /api/agents` and `PUT /api/policies/{agent_id}`**,
+   plus `status` / `budget_cap_usd` / `rate_limit_rpm` columns on
+   `agent_policies`. Until then the canvas works from metrics and Save Policy
+   reports "Not found" (see §8).
 2. **Confirm `POST /api/policies/{agent_id}/reset` exists** on the backend
    (see §8).
 3. **Decide on React Flow attribution** (see §9).

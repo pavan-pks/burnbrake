@@ -1,52 +1,94 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Background,
+  Controls,
   Handle,
+  Panel,
   Position,
   ReactFlow,
   ReactFlowProvider,
+  useReactFlow,
+  type Edge,
   type Node,
   type NodeProps,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
+import { IconPlus } from "@/components/icons";
+import type { Agent } from "@/lib/api";
 
 export type AgentGraphProps = {
-  agentId: string;
-  wasteDetected: boolean;
-  className?: string;
+  agents: Agent[];
+  selectedAgentId: string | null;
+  onSelectAgent: (agentId: string | null) => void;
+  onRegisterAgent: () => void;
 };
 
-type StageData = {
+type AgentNodeData = {
+  agent: Agent;
+  selected: boolean;
+  alarming: boolean;
+};
+
+type StaticNodeData = {
   label: string;
-  flagged?: boolean;
+  meta?: string;
 };
 
-type StageNode = Node<StageData, "stage">;
+type FlowNode = Node<AgentNodeData, "agent"> | Node<StaticNodeData, "static">;
 
-function StageCard({ data }: NodeProps<StageNode>) {
+const INK = "#181818";
+const HAIRLINE = "#E5E5E5";
+const SIGNAL = "#D9381E";
+
+function overBudget(agent: Agent): boolean {
+  return agent.budget_cap_usd > 0 && agent.spend_usd >= agent.budget_cap_usd;
+}
+
+function isAlarming(agent: Agent): boolean {
+  return agent.status === "stopped" || agent.circuit_open || overBudget(agent);
+}
+
+/* -------------------------------------------------------------------------- */
+/* Nodes                                                                      */
+/* -------------------------------------------------------------------------- */
+
+function AgentCard({ data }: NodeProps<Node<AgentNodeData, "agent">>) {
+  const { agent, selected, alarming } = data;
+
   return (
     <div
-      className={`relative flex h-16 w-48 items-center justify-between gap-4 rounded-card border bg-surface px-4 ${
-        data.flagged ? "border-signal" : "border-hairline"
-      }`}
+      className={`w-56 rounded-card border bg-surface px-4 py-3 transition-colors ${
+        alarming ? "border-signal" : selected ? "border-ink" : "border-hairline hover:border-muted"
+      } ${selected ? "ring-2 ring-ink ring-offset-2 ring-offset-surface" : ""}`}
     >
       <Handle
         type="target"
-        position={Position.Top}
+        position={Position.Left}
         isConnectable={false}
         className="!h-px !w-px !min-h-0 !min-w-0 !border-0 !bg-transparent"
       />
-      <span className="truncate text-[14px] font-medium leading-[20px] text-ink">
-        {data.label}
-      </span>
-      {data.flagged && (
-        <span aria-hidden className="h-2 w-2 shrink-0 rounded-full bg-signal" />
-      )}
+      <div className="flex items-center gap-2">
+        <span
+          aria-hidden
+          className={`h-2 w-2 shrink-0 rounded-full ${
+            alarming ? "bg-signal" : "bg-ink"
+          }`}
+        />
+        <span className="truncate font-mono text-[14px] font-medium leading-[20px] text-ink">
+          {agent.agent_id}
+        </span>
+      </div>
+      <p className="numeric mt-2 font-mono text-[14px] leading-[20px] text-muted">
+        ${agent.spend_usd.toFixed(4)}
+        {agent.budget_cap_usd > 0 && (
+          <span> / ${agent.budget_cap_usd.toFixed(2)}</span>
+        )}
+      </p>
       <Handle
         type="source"
-        position={Position.Bottom}
+        position={Position.Right}
         isConnectable={false}
         className="!h-px !w-px !min-h-0 !min-w-0 !border-0 !bg-transparent"
       />
@@ -54,109 +96,188 @@ function StageCard({ data }: NodeProps<StageNode>) {
   );
 }
 
-const NODE_TYPES = { stage: StageCard } as const;
+function GatewayCard({ data }: NodeProps<Node<StaticNodeData, "static">>) {
+  return (
+    <div className="w-52 rounded-panel border border-ink bg-ink px-4 py-4">
+      <Handle
+        type="target"
+        position={Position.Left}
+        isConnectable={false}
+        className="!h-px !w-px !min-h-0 !min-w-0 !border-0 !bg-transparent"
+      />
+      <p className="text-[18px] font-semibold leading-[24px] text-surface">
+        {data.label}
+      </p>
+      <Handle
+        type="source"
+        position={Position.Right}
+        isConnectable={false}
+        className="!h-px !w-px !min-h-0 !min-w-0 !border-0 !bg-transparent"
+      />
+    </div>
+  );
+}
 
-export default function AgentGraph({
-  agentId,
-  wasteDetected,
-  className,
-}: AgentGraphProps) {
+const NODE_TYPES = { agent: AgentCard, static: GatewayCard } as const;
+
+/* -------------------------------------------------------------------------- */
+/* Canvas                                                                     */
+/* -------------------------------------------------------------------------- */
+
+function Canvas({
+  agents,
+  selectedAgentId,
+  onSelectAgent,
+  onRegisterAgent,
+  panelOpen,
+}: AgentGraphProps & { panelOpen: boolean }) {
+  const { fitView } = useReactFlow();
+
+  const nodes = useMemo<FlowNode[]>(() => {
+    const gateway: FlowNode = {
+      id: "gateway",
+      type: "static",
+      position: { x: 400, y: 260 },
+      data: { label: "BurnBrake Gateway" },
+      draggable: false,
+      selectable: false,
+      connectable: false,
+    };
+
+    const models: FlowNode = {
+      id: "models",
+      type: "static",
+      position: { x: 760, y: 260 },
+      data: { label: "LLM Models" },
+      draggable: false,
+      selectable: false,
+      connectable: false,
+    };
+
+    // Agents fan out up and down the left column in a stable, sorted order.
+    const sorted = [...agents].sort((a, b) => a.agent_id.localeCompare(b.agent_id));
+    const rowGap = 112;
+    const centre = 260;
+    const startY = centre - ((sorted.length - 1) * rowGap) / 2;
+
+    const agentNodes: FlowNode[] = sorted.map((agent, index) => ({
+      id: agent.agent_id,
+      type: "agent",
+      position: { x: 40, y: startY + index * rowGap },
+      data: {
+        agent,
+        selected: agent.agent_id === selectedAgentId,
+        alarming: isAlarming(agent),
+      },
+      draggable: false,
+      connectable: false,
+    }));
+
+    return [gateway, models, ...agentNodes];
+  }, [agents, selectedAgentId]);
+
+  const edges = useMemo<Edge[]>(() => {
+    const agentEdges: Edge[] = agents.map((agent) => ({
+      id: `${agent.agent_id}-gateway`,
+      source: agent.agent_id,
+      target: "gateway",
+      type: "smoothstep",
+      animated: false,
+      style: {
+        stroke: isAlarming(agent) ? SIGNAL : INK,
+        strokeWidth: 1.5,
+        opacity: agent.agent_id === selectedAgentId ? 1 : 0.35,
+      },
+    }));
+
+    return [
+      ...agentEdges,
+      {
+        id: "gateway-models",
+        source: "gateway",
+        target: "models",
+        type: "smoothstep",
+        style: { stroke: INK, strokeWidth: 1.5 },
+      },
+    ];
+  }, [agents, selectedAgentId]);
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      void fitView({ padding: 0.16, duration: 240, maxZoom: 1 });
+    }, 60);
+    return () => clearTimeout(timer);
+  }, [agents.length, panelOpen, fitView]);
+
+  return (
+    <ReactFlow<FlowNode>
+      nodes={nodes}
+      edges={edges}
+      nodeTypes={NODE_TYPES}
+      onNodeClick={(_, node) => {
+        if (node.type === "agent") onSelectAgent(node.id);
+      }}
+      onPaneClick={() => onSelectAgent(null)}
+      fitView
+      fitViewOptions={{ padding: 0.16, maxZoom: 1 }}
+      minZoom={0.35}
+      maxZoom={1.4}
+      nodesDraggable={false}
+      nodesConnectable={false}
+      elementsSelectable
+      panOnScroll
+      zoomOnScroll={false}
+      zoomOnPinch
+      zoomOnDoubleClick={false}
+      preventScrolling={false}
+      proOptions={{ hideAttribution: true }}
+    >
+      <Background color={HAIRLINE} gap={24} size={1} />
+      <Controls
+        showInteractive={false}
+        position="bottom-left"
+        className="!rounded-lg !border !border-hairline !bg-surface !shadow-none"
+      />
+
+      <Panel position="top-left">
+      <button
+        type="button"
+        onClick={onRegisterAgent}
+        className="inline-flex items-center gap-2 rounded-lg border border-hairline bg-surface px-3 py-2 text-[14px] font-medium leading-[20px] text-ink transition-colors hover:border-ink"
+      >
+        <IconPlus />
+        Register Agent
+      </button>
+      </Panel>
+    </ReactFlow>
+  );
+}
+
+export default function AgentGraph(props: AgentGraphProps) {
   const [mounted, setMounted] = useState(false);
 
   useEffect(() => {
     setMounted(true);
   }, []);
 
-  const nodes = useMemo<StageNode[]>(
-    () => [
-      {
-        id: "client",
-        type: "stage",
-        position: { x: 0, y: 0 },
-        data: { label: "Client App" },
-        draggable: false,
-        selectable: false,
-        connectable: false,
-      },
-      {
-        id: "proxy",
-        type: "stage",
-        position: { x: 0, y: 96 },
-        data: { label: "BurnBrake Proxy" },
-        draggable: false,
-        selectable: false,
-        connectable: false,
-      },
-      {
-        id: "agent",
-        type: "stage",
-        position: { x: 0, y: 192 },
-        data: { label: agentId, flagged: wasteDetected },
-        draggable: false,
-        selectable: false,
-        connectable: false,
-      },
-    ],
-    [agentId, wasteDetected],
-  );
-
-  const edges = useMemo(
-    () => [
-      {
-        id: "client-proxy",
-        source: "client",
-        target: "proxy",
-        type: "straight" as const,
-      },
-      {
-        id: "proxy-agent",
-        source: "proxy",
-        target: "agent",
-        type: "straight" as const,
-      },
-    ],
-    [],
+  const onSelectAgent = useCallback(
+    (agentId: string | null) => props.onSelectAgent(agentId),
+    [props],
   );
 
   return (
-    <section
-      aria-labelledby="agent-graph-heading"
-      className={`flex flex-col rounded-panel border border-hairline bg-surface p-6 ${className ?? ""}`}
-    >
-      <h2
-        id="agent-graph-heading"
-        className="text-[18px] font-semibold leading-[24px] text-ink"
-      >
-        Agent Path
-      </h2>
-
-      <div className="mt-6 h-72">
-        {mounted && (
-          <ReactFlowProvider>
-            <ReactFlow<StageNode>
-              nodes={nodes}
-              edges={edges}
-              nodeTypes={NODE_TYPES}
-              fitView
-              fitViewOptions={{ padding: 0.08 }}
-              minZoom={0.4}
-              maxZoom={1.2}
-              nodesDraggable={false}
-              nodesConnectable={false}
-              elementsSelectable={false}
-              panOnDrag={false}
-              panOnScroll={false}
-              zoomOnScroll={false}
-              zoomOnPinch={false}
-              zoomOnDoubleClick={false}
-              preventScrolling={false}
-              proOptions={{ hideAttribution: true }}
-            >
-              <Background color="#E5E5E5" gap={24} size={1} />
-            </ReactFlow>
-          </ReactFlowProvider>
-        )}
-      </div>
-    </section>
+    <div className="h-full w-full">
+      {mounted ? (
+        <ReactFlowProvider>
+          <Canvas
+            {...props}
+            onSelectAgent={onSelectAgent}
+            panelOpen={props.selectedAgentId !== null}
+          />
+        </ReactFlowProvider>
+      ) : (
+        <div className="h-full w-full" />
+      )}
+    </div>
   );
 }
