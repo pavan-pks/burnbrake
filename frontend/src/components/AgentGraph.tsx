@@ -40,11 +40,13 @@ type FlowNode = Node<AgentNodeData, "agent"> | Node<StaticNodeData, "static">;
 
 
 function overBudget(agent: Agent): boolean {
-  return agent.budget_cap_usd > 0 && agent.spend_usd >= agent.budget_cap_usd;
+  return (
+    agent.budget_limit_usd > 0 && agent.spend_usd >= agent.budget_limit_usd
+  );
 }
 
 function isAlarming(agent: Agent): boolean {
-  return agent.status === "stopped" || agent.circuit_open || overBudget(agent);
+  return agent.is_paused || agent.circuit_tripped || overBudget(agent);
 }
 
 /* -------------------------------------------------------------------------- */
@@ -79,8 +81,8 @@ function AgentCard({ data }: NodeProps<Node<AgentNodeData, "agent">>) {
       </div>
       <p className="numeric mt-2 font-mono text-[14px] leading-[20px] text-muted">
         ${agent.spend_usd.toFixed(4)}
-        {agent.budget_cap_usd > 0 && (
-          <span> / ${agent.budget_cap_usd.toFixed(2)}</span>
+        {agent.budget_limit_usd > 0 && (
+          <span> / ${agent.budget_limit_usd.toFixed(2)}</span>
         )}
       </p>
       <Handle

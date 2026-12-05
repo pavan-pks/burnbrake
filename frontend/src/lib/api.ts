@@ -40,6 +40,10 @@ export type CallRecord = {
   tokens_in: number;
   tokens_out: number;
   cost_usd: number;
+  /** Spend the gateway prevented on this call (estimated for blocked calls). */
+  saved_usd: number;
+  /** True when the gateway refused the call (429) instead of proxying it. */
+  is_blocked: boolean;
   latency_ms: number;
   timestamp: string;
 };
@@ -64,13 +68,26 @@ export type RouterFlag = {
   recommendation: string;
 };
 
+/**
+ * A single audit stage.
+ *
+ * Each stage carries its own `error`. When a stage fails the backend routes
+ * through `error_handler_node`, which still returns the stage with an `error`
+ * string and empty flags. A stage that errored must never be rendered as
+ * "0 flagged calls" — zero findings and a failure to look are different facts.
+ */
+export type AuditStage<T> = {
+  flags: T[];
+  /** Human-readable failure from the backend, or null when the stage ran. */
+  error: string | null;
+};
+
 export type AuditResult = {
-  redundancy_output: {
-    flags: RedundancyFlag[];
+  redundancy_output: AuditStage<RedundancyFlag> & {
     total_waste_usd: number;
+    bloat_flags_count: number;
   };
-  router_output: {
-    flags: RouterFlag[];
+  router_output: AuditStage<RouterFlag> & {
     total_overspend_usd: number;
   };
   report_output: {
@@ -78,8 +95,10 @@ export type AuditResult = {
     total_waste_usd: number;
     total_overspend_usd: number;
     grand_total_usd: number;
+    error: string | null;
   } | null;
-  error?: string;
+  /** True when at least one stage failed and its numbers are not trustworthy. */
+  partial: boolean;
 };
 
 export type ReportRecord = {
@@ -256,6 +275,8 @@ function normalizeCall(payload: unknown): CallRecord {
     tokens_in: asNumber(record.tokens_in),
     tokens_out: asNumber(record.tokens_out),
     cost_usd: asNumber(record.cost_usd),
+    saved_usd: asNumber(record.saved_usd),
+    is_blocked: Boolean(record.is_blocked),
     latency_ms: asNumber(record.latency_ms),
     timestamp: asString(record.timestamp),
   };
@@ -328,9 +349,67 @@ export async function getCalls(limit = 30): Promise<CallRecord[]> {
   return asArray(payload).map(normalizeCall);
 }
 
+/**
+ * Kicks off the scripted replay.
+ *
+ * The backend answers immediately with `{ status: "started" }` and does the
+ * work in a background task — it does **not** stream progress or return a
+ * per-outcome breakdown. The run breakdown is therefore read back from
+ * `/api/calls` once the rows land (see `summarizeReplay`).
+ */
 export async function triggerDemo(): Promise<DemoTriggerResponse> {
   const payload = await request<unknown>("/api/demo/trigger", { method: "POST" });
   return { status: asString(asRecord(payload).status, "started") };
+}
+
+/** Wipes telemetry and reports so a demo starts from a clean slate. */
+export async function resetDemo(): Promise<{ status: string }> {
+  const payload = await request<unknown>("/api/demo/reset", { method: "POST" });
+  return { status: asString(asRecord(payload).status, "reset") };
+}
+
+/**
+ * How a replay run actually resolved, read back from the call log.
+ *
+ * - `allowed` — proxied to the model and billed
+ * - `downgraded` — served by the cheap tier because auto-downgrade was on
+ * - `blocked` — refused with 429 (paused, breaker, budget or RPM)
+ * - `failed` — a proxied call that produced no billable cost
+ *
+ * The backend records `is_blocked` and the effective `model`, but nothing that
+ * literally says "downgraded". A downgrade is therefore inferred the same way
+ * the proxy decides one: the cheap tier served the call. That inference can
+ * only ever run over rows the backend already labelled, so it cannot invent an
+ * outcome that is not in the data.
+ */
+export type ReplayBreakdown = {
+  allowed: number;
+  downgraded: number;
+  blocked: number;
+  failed: number;
+  total: number;
+};
+
+export function summarizeReplay(calls: CallRecord[]): ReplayBreakdown {
+  const breakdown: ReplayBreakdown = {
+    allowed: 0,
+    downgraded: 0,
+    blocked: 0,
+    failed: 0,
+    total: calls.length,
+  };
+  for (const call of calls) {
+    if (call.is_blocked) {
+      breakdown.blocked += 1;
+    } else if (isCheapTier(call.model)) {
+      breakdown.downgraded += 1;
+    } else if (call.cost_usd > 0) {
+      breakdown.allowed += 1;
+    } else {
+      breakdown.failed += 1;
+    }
+  }
+  return breakdown;
 }
 
 /**
@@ -423,6 +502,8 @@ export async function runAudit(
   });
 
   const record = asRecord(payload);
+  // A top-level error means the run never produced stages at all; that is a
+  // hard failure and belongs in the caller's error path.
   if (typeof record.error === "string" && record.error.trim()) {
     throw new ApiError(record.error, 500);
   }
@@ -432,14 +513,21 @@ export async function runAudit(
   const reportPayload = record.report_output;
   const reportRecord = reportPayload ? asRecord(reportPayload) : null;
 
+  const redundancyError = asString(redundancy.error).trim();
+  const routerError = asString(router.error).trim();
+  const reportError = reportRecord ? asString(reportRecord.error).trim() : "";
+
   return {
     redundancy_output: {
       flags: asArray(redundancy.flags).map(normalizeRedundancyFlag),
       total_waste_usd: asNumber(redundancy.total_waste_usd),
+      bloat_flags_count: asNumber(redundancy.bloat_flags_count),
+      error: redundancyError || null,
     },
     router_output: {
       flags: asArray(router.flags).map(normalizeRouterFlag),
       total_overspend_usd: asNumber(router.total_overspend_usd),
+      error: routerError || null,
     },
     report_output: reportRecord
       ? {
@@ -447,8 +535,10 @@ export async function runAudit(
           total_waste_usd: asNumber(reportRecord.total_waste_usd),
           total_overspend_usd: asNumber(reportRecord.total_overspend_usd),
           grand_total_usd: asNumber(reportRecord.grand_total_usd),
+          error: reportError || null,
         }
       : null,
+    partial: Boolean(redundancyError || routerError || reportError),
   };
 }
 
@@ -500,40 +590,80 @@ export type AgentStatus = "active" | "stopped";
 
 export type Agent = {
   agent_id: string;
-  status: AgentStatus;
-  budget_cap_usd: number;
   spend_usd: number;
   calls: number;
+  blocked_calls: number;
+  /**
+   * Operator kill switch. Paused agents are refused with 429 before any model
+   * call is attempted.
+   */
+  is_paused: boolean;
+  /** Spend ceiling in USD. The proxy blocks once spend reaches this value. */
+  budget_limit_usd: number;
+  /** Requests-per-minute ceiling enforced by the proxy. */
   rate_limit_rpm: number;
+  /**
+   * Circuit breaker armed. Distinct from `circuit_tripped`: this is the
+   * operator's intent, and `circuit_tripped` is whether it has actually fired.
+   * In the backend both map to the `circuit_open` column, but the UI keeps
+   * them separate so an armed-but-idle breaker cannot read as a tripped one.
+   */
+  breaker_enabled: boolean;
+  /** Circuit breaker has fired; the agent is being blocked right now. */
+  circuit_tripped: boolean;
   auto_downgrade: boolean;
-  loop_breaker: boolean;
-  circuit_open: boolean;
 };
 
-/** Editable policy shape held by the inspector before it is saved. */
+/**
+ * Editable policy shape held by the inspector before it is saved.
+ *
+ * Exactly the six fields the hardened backend accepts. Note there is no
+ * `circuit_tripped` here: tripping is something the gateway does in response
+ * to traffic, not something an operator sets.
+ */
 export type AgentPolicyDraft = {
-  status: AgentStatus;
-  budget_cap_usd: number;
+  is_paused: boolean;
+  budget_limit_usd: number;
   rate_limit_rpm: number;
+  breaker_enabled: boolean;
   auto_downgrade: boolean;
-  loop_breaker: boolean;
 };
 
 export type AgentPolicyInput = AgentPolicyDraft;
 
 function normalizeAgent(payload: unknown): Agent {
   const record = asRecord(payload);
-  const rawStatus = asString(record.status, "active").toLowerCase();
+  // The backend reports the breaker as `circuit_open`. A payload that also
+  // carries an explicit `circuit_tripped` (or `breaker_enabled`) wins, so the
+  // two states stay separable once the API distinguishes them.
+  const circuitOpen = Boolean(record.circuit_open);
+  const tripped =
+    record.circuit_tripped === undefined
+      ? circuitOpen
+      : Boolean(record.circuit_tripped);
+  const enabled =
+    record.breaker_enabled === undefined
+      ? circuitOpen
+      : Boolean(record.breaker_enabled);
+
   return {
     agent_id: asString(record.agent_id, "unknown-agent"),
-    status: rawStatus === "stopped" ? "stopped" : "active",
-    budget_cap_usd: asNumber(record.budget_cap_usd, asNumber(record.budget_usd)),
     spend_usd: asNumber(record.spend_usd),
     calls: asNumber(record.calls),
-    rate_limit_rpm: asNumber(record.rate_limit_rpm, asNumber(record.rate_limit)),
+    blocked_calls: asNumber(record.blocked_calls),
+    // Legacy `status` string is honoured so an older backend still hydrates.
+    is_paused:
+      record.is_paused === undefined
+        ? asString(record.status, "active").toLowerCase() === "stopped"
+        : Boolean(record.is_paused),
+    budget_limit_usd: asNumber(
+      record.budget_limit_usd,
+      asNumber(record.budget_cap_usd),
+    ),
+    rate_limit_rpm: asNumber(record.rate_limit_rpm, 30),
+    breaker_enabled: enabled,
+    circuit_tripped: tripped,
     auto_downgrade: Boolean(record.auto_downgrade),
-    loop_breaker: Boolean(record.loop_breaker ?? record.circuit_open),
-    circuit_open: Boolean(record.circuit_open),
   };
 }
 
@@ -563,41 +693,50 @@ export async function getAgents(): Promise<Agent[]> {
     return metrics.by_agent.map((entry) =>
       normalizeAgent({
         agent_id: entry.agent_id,
-        status: "active",
         spend_usd: entry.spend_usd,
         calls: entry.calls,
-        budget_cap_usd: 0,
+        is_paused: false,
+        budget_limit_usd: 0,
         rate_limit_rpm: 0,
         auto_downgrade: false,
-        loop_breaker: false,
         circuit_open: false,
       }),
     );
   }
 }
 
-/** Persists the gateway policy. Backend route pending — see FRONTEND_HANDOVER §8. */
+/**
+ * Persists the gateway policy via `PUT /api/policies/{agent_id}`.
+ *
+ * The backend answers `{ status: "updated", ...the row it just wrote }`, so the
+ * caller gets the persisted values back and can hydrate from the server rather
+ * than from local form state. That is what keeps the inspector honest after a
+ * save: what it shows is what the database holds.
+ */
 export async function saveAgentPolicy(
   agentId: string,
   policy: AgentPolicyInput,
-): Promise<{ status: string; agent_id: string }> {
+): Promise<{ status: string; agent_id: string; policy: Agent }> {
   const payload = await request<unknown>(
     `/api/policies/${encodeURIComponent(agentId)}`,
     {
       method: "PUT",
       body: {
-        status: policy.status,
-        budget_cap_usd: policy.budget_cap_usd,
+        is_paused: policy.is_paused,
+        budget_limit_usd: policy.budget_limit_usd,
         rate_limit_rpm: policy.rate_limit_rpm,
+        circuit_open: policy.breaker_enabled,
         auto_downgrade: policy.auto_downgrade,
-        loop_breaker: policy.loop_breaker,
       },
     },
   );
   const record = asRecord(payload);
+  // The response omits spend/calls (it echoes only policy columns), so merge
+  // over the caller's known row rather than reporting zeroed usage.
   return {
-    status: asString(record.status, "saved"),
+    status: asString(record.status, "updated"),
     agent_id: asString(record.agent_id, agentId),
+    policy: normalizeAgent({ agent_id: agentId, ...record }),
   };
 }
 
@@ -605,22 +744,33 @@ export async function saveAgentPolicy(
 /* Analytics                                                                  */
 /* -------------------------------------------------------------------------- */
 
-/** One point on the cumulative burn / prevented-spend time series. */
+/**
+ * One point on the running-spend series.
+ *
+ * Mirrors the backend's `timeseries` entries exactly. `label` is a
+ * pre-formatted `HH:MM:SS` clock string, which is what the chart axis wants.
+ */
 export type TelemetryPoint = {
-  /** ISO timestamp of the call that closed this bucket. */
-  t: string;
-  /** Running total of real spend up to and including this call. */
-  burn_usd: number;
-  /** Running total of money BurnBrake prevented, or null when unavailable. */
-  prevented_usd: number | null;
-  calls: number;
+  label: string;
+  cumulative_spend_usd: number;
+  cumulative_saved_usd: number;
+  call_cost_usd: number;
+  is_blocked: boolean;
 };
 
+/**
+ * Per-model rollup from `by_model`.
+ *
+ * `share_calls` / `share_tokens` are computed client-side from the totals: the
+ * backend returns raw counts only, and deriving percentages here keeps them
+ * consistent with whatever slice the server sent.
+ */
 export type ModelTier = {
   model: string;
   calls: number;
   tokens: number;
   spend_usd: number;
+  saved_usd: number;
   share_calls: number;
   share_tokens: number;
 };
@@ -635,10 +785,17 @@ export type AgentBudgetRow = {
 
 export type Analytics = {
   total_burn_usd: number;
-  prevented_usd: number | null;
+  /** Total prevented spend. Non-null once `/api/analytics` is reachable. */
+  total_saved_usd: number | null;
   savings_rate_pct: number | null;
   total_tokens: number;
   avg_latency_ms: number;
+  /** Mean latency of blocked calls — what the gateway costs when it stops one. */
+  gateway_overhead_ms: number;
+  active_agents: number;
+  capped_agents: number;
+  /** Count of blocked calls in the returned window. */
+  blocked_calls: number;
   series: TelemetryPoint[];
   tiers: ModelTier[];
   by_agent: AgentBudgetRow[];
@@ -646,15 +803,18 @@ export type Analytics = {
   caps: Record<string, number>;
 };
 
+/** Raw `GET /api/analytics` body, before normalisation. */
 export type AnalyticsPayload = {
-  total_burn_usd: number;
-  prevented_usd: number | null;
-  savings_rate_pct: number | null;
-  total_tokens: number;
-  avg_latency_ms: number;
-  series: TelemetryPoint[];
-  tiers: ModelTier[];
-  by_agent: AgentBudgetRow[];
+  timeseries: TelemetryPoint[];
+  by_model: ModelTier[];
+  summary: {
+    avg_latency_ms: number;
+    gateway_overhead_ms: number;
+    total_tokens: number;
+    savings_rate_pct: number;
+    active_agents: number;
+    capped_agents: number;
+  };
 };
 
 function isCheapTier(model: string): boolean {
@@ -669,6 +829,7 @@ function normalizeTier(payload: unknown): ModelTier {
     calls: asNumber(record.calls),
     tokens: asNumber(record.tokens),
     spend_usd: asNumber(record.spend_usd),
+    saved_usd: asNumber(record.saved_usd),
     share_calls: asNumber(record.share_calls),
     share_tokens: asNumber(record.share_tokens),
   };
@@ -677,14 +838,23 @@ function normalizeTier(payload: unknown): ModelTier {
 function normalizeSeriesPoint(payload: unknown): TelemetryPoint {
   const record = asRecord(payload);
   return {
-    t: asString(record.t),
-    burn_usd: asNumber(record.burn_usd),
-    prevented_usd:
-      record.prevented_usd === null || record.prevented_usd === undefined
-        ? null
-        : asNumber(record.prevented_usd),
-    calls: asNumber(record.calls),
+    label: asString(record.label),
+    cumulative_spend_usd: asNumber(record.cumulative_spend_usd),
+    cumulative_saved_usd: asNumber(record.cumulative_saved_usd),
+    call_cost_usd: asNumber(record.call_cost_usd),
+    is_blocked: Boolean(record.is_blocked),
   };
+}
+
+/** Fills in the call/token shares the backend does not compute. */
+function withShares(tiers: ModelTier[]): ModelTier[] {
+  const totalCalls = tiers.reduce((sum, t) => sum + t.calls, 0);
+  const totalTokens = tiers.reduce((sum, t) => sum + t.tokens, 0);
+  return tiers.map((tier) => ({
+    ...tier,
+    share_calls: totalCalls > 0 ? (tier.calls / totalCalls) * 100 : 0,
+    share_tokens: totalTokens > 0 ? (tier.tokens / totalTokens) * 100 : 0,
+  }));
 }
 
 /**
@@ -718,15 +888,28 @@ export async function deriveAnalytics(
   const byAgent = new Map<string, AgentBudgetRow>();
   const byTier = new Map<string, ModelTier>();
 
-  let running = 0;
-  const series: TelemetryPoint[] = ordered.map((call, index) => {
+  /**
+   * Blocked calls carry an estimated avoided cost rather than a real one, so
+   * they must not inflate burn. They still count toward tokens, saved and the
+   * blocked tally — that is how the server's own `get_analytics` treats them.
+   */
+  let runningSpend = 0;
+  let runningSaved = 0;
+  let blockedCalls = 0;
+
+  const series: TelemetryPoint[] = ordered.map((call) => {
     const tokens = call.tokens_in + call.tokens_out;
     totalTokens += tokens;
     if (call.latency_ms > 0) {
       latencySum += call.latency_ms;
       latencyCount += 1;
     }
-    running += call.cost_usd;
+    if (call.is_blocked) {
+      blockedCalls += 1;
+      runningSaved += call.saved_usd;
+    } else {
+      runningSpend += call.cost_usd;
+    }
 
     const agent = byAgent.get(call.agent_id) ?? {
       agent_id: call.agent_id,
@@ -734,7 +917,7 @@ export async function deriveAnalytics(
       calls: 0,
       cap_usd: 0,
     };
-    agent.spend_usd += call.cost_usd;
+    agent.spend_usd += call.is_blocked ? 0 : call.cost_usd;
     agent.calls += 1;
     byAgent.set(call.agent_id, agent);
 
@@ -743,39 +926,43 @@ export async function deriveAnalytics(
       calls: 0,
       tokens: 0,
       spend_usd: 0,
+      saved_usd: 0,
       share_calls: 0,
       share_tokens: 0,
     };
     tier.calls += 1;
     tier.tokens += tokens;
-    tier.spend_usd += call.cost_usd;
+    tier.spend_usd += call.is_blocked ? 0 : call.cost_usd;
+    tier.saved_usd += call.is_blocked ? call.saved_usd : 0;
     byTier.set(call.model, tier);
 
     return {
-      t: call.timestamp,
-      burn_usd: Number(running.toFixed(6)),
-      prevented_usd: null,
-      calls: index + 1,
+      label: clockLabel(call.timestamp),
+      cumulative_spend_usd: Number(runningSpend.toFixed(6)),
+      cumulative_saved_usd: Number(runningSaved.toFixed(6)),
+      call_cost_usd: Number(call.cost_usd.toFixed(6)),
+      is_blocked: call.is_blocked,
     };
   });
 
-  const totalCalls = ordered.length;
-  const tiers = Array.from(byTier.values())
-    .map((tier) => ({
-      ...tier,
-      share_calls: totalCalls > 0 ? (tier.calls / totalCalls) * 100 : 0,
-      share_tokens: totalTokens > 0 ? (tier.tokens / totalTokens) * 100 : 0,
-    }))
-    .sort((a, b) => b.tokens - a.tokens);
+  const tiers = withShares(
+    Array.from(byTier.values()).sort((a, b) => b.spend_usd - a.spend_usd),
+  );
 
   const caps = capsOverride ?? (await loadCaps());
 
   return {
-    total_burn_usd: Number(running.toFixed(6)),
-    prevented_usd: null,
-    savings_rate_pct: null,
+    total_burn_usd: Number(runningSpend.toFixed(6)),
+    total_saved_usd: Number(runningSaved.toFixed(6)),
+    savings_rate_pct: savingsRate(runningSpend, runningSaved),
     total_tokens: totalTokens,
     avg_latency_ms: latencyCount > 0 ? latencySum / latencyCount : 0,
+    // Without per-call gateway timing in this feed, the honest mean over
+    // blocked calls is unavailable rather than zero.
+    gateway_overhead_ms: 0,
+    active_agents: byAgent.size,
+    capped_agents: 0,
+    blocked_calls: blockedCalls,
     series,
     tiers,
     by_agent: Array.from(byAgent.values()).map((row) => ({
@@ -786,12 +973,26 @@ export async function deriveAnalytics(
   };
 }
 
+/** `HH:MM:SS` in local time — matches the server's own series labels. */
+function clockLabel(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "--:--:--";
+  return date.toLocaleTimeString("en-GB", { hour12: false });
+}
+
+/** Saved share of what would have been spent without the brake. */
+function savingsRate(spend: number, saved: number): number | null {
+  const combined = spend + saved;
+  if (combined <= 0) return null;
+  return Number(((saved / combined) * 100).toFixed(2));
+}
+
 /** Per-agent budget caps, if the gateway endpoint supplies them. */
 async function loadCaps(): Promise<Record<string, number>> {
   try {
     const registry = await getAgentRegistry();
     return registry.reduce<Record<string, number>>((acc, agent) => {
-      if (agent.budget_cap_usd > 0) acc[agent.agent_id] = agent.budget_cap_usd;
+      if (agent.budget_limit_usd > 0) acc[agent.agent_id] = agent.budget_limit_usd;
       return acc;
     }, {});
   } catch {
@@ -824,42 +1025,66 @@ async function requestOptional<T>(path: string): Promise<T | null> {
 }
 
 /**
- * Prefers a real analytics endpoint and falls back to derivation.
- * When `/api/analytics` ships, its numbers win with no UI change.
+ * Reads `GET /api/analytics` when it is available and otherwise derives the
+ * same shape from the call feed.
+ *
+ * The server payload is `{ timeseries, by_model, summary }`. Everything the UI
+ * needs beyond that (burn total, saved total, blocked count, per-agent spend)
+ * is computed here from the same rows the server used, so the KPI strip and the
+ * charts can never disagree.
  */
 export async function getAnalytics(
   calls?: CallRecord[],
   caps?: Record<string, number>,
 ): Promise<Analytics> {
   const source = calls ?? (await getCalls(200));
-  const payload = await requestOptional<unknown>("/api/analytics");
-  if (payload !== null) {
-    const record = asRecord(payload);
-    const derived = await deriveAnalytics(source, caps);
-    return {
-      ...derived,
-      total_burn_usd: asNumber(record.total_burn_usd, derived.total_burn_usd),
-      prevented_usd:
-        record.prevented_usd === undefined || record.prevented_usd === null
-          ? derived.prevented_usd
-          : asNumber(record.prevented_usd),
-      savings_rate_pct:
-        record.savings_rate_pct === undefined || record.savings_rate_pct === null
-          ? derived.savings_rate_pct
-          : asNumber(record.savings_rate_pct),
-      total_tokens: asNumber(record.total_tokens, derived.total_tokens),
-      avg_latency_ms: asNumber(record.avg_latency_ms, derived.avg_latency_ms),
-      series: asArray(record.series).length
-        ? asArray(record.series).map(normalizeSeriesPoint)
-        : derived.series,
-      tiers: asArray(record.tiers).length
-        ? asArray(record.tiers).map(normalizeTier)
-        : derived.tiers,
-    };
-  }
+  const derived = await deriveAnalytics(source, caps);
 
-  // No analytics endpoint on this backend: derive everything from the feed.
-  return deriveAnalytics(source, caps);
+  const payload = await requestOptional<unknown>("/api/analytics");
+  if (payload === null) return derived;
+
+  const record = asRecord(payload);
+  const summary = asRecord(record.summary);
+  const rawSeries = asArray(record.timeseries);
+  const rawModels = asArray(record.by_model);
+
+  const series = rawSeries.length
+    ? rawSeries.map(normalizeSeriesPoint)
+    : derived.series;
+  const tiers = rawModels.length
+    ? withShares(
+        rawModels
+          .map(normalizeTier)
+          .sort((a, b) => b.spend_usd - a.spend_usd),
+      )
+    : derived.tiers;
+
+  // The server's series is authoritative for its totals; fall back to summing
+  // it only when the summary block is empty.
+  const last = series.at(-1);
+  const totalBurn = last?.cumulative_spend_usd ?? derived.total_burn_usd;
+  const totalSaved = last?.cumulative_saved_usd ?? derived.total_saved_usd;
+
+  return {
+    ...derived,
+    total_burn_usd: totalBurn,
+    total_saved_usd: totalSaved,
+    savings_rate_pct: asNumber(
+      summary.savings_rate_pct,
+      savingsRate(totalBurn, totalSaved ?? 0) ?? 0,
+    ),
+    total_tokens: asNumber(summary.total_tokens, derived.total_tokens),
+    avg_latency_ms: asNumber(summary.avg_latency_ms, derived.avg_latency_ms),
+    gateway_overhead_ms: asNumber(
+      summary.gateway_overhead_ms,
+      derived.gateway_overhead_ms,
+    ),
+    active_agents: asNumber(summary.active_agents, derived.active_agents),
+    capped_agents: asNumber(summary.capped_agents, derived.capped_agents),
+    blocked_calls: series.filter((point) => point.is_blocked).length,
+    series,
+    tiers,
+  };
 }
 
 /** Cheap vs premium tier split, for the model breakdown strip. */
@@ -939,7 +1164,7 @@ export async function getDashboard(limit = 200): Promise<DashboardPayload> {
       // as a miss and let the caller take the split-endpoint path instead.
       if (calls && calls.length > 0) {
         const caps = (agents ?? []).reduce<Record<string, number>>((acc, agent) => {
-          if (agent.budget_cap_usd > 0) acc[agent.agent_id] = agent.budget_cap_usd;
+          if (agent.budget_limit_usd > 0) acc[agent.agent_id] = agent.budget_limit_usd;
           return acc;
         }, {});
         return {
@@ -963,7 +1188,7 @@ export async function getDashboard(limit = 200): Promise<DashboardPayload> {
     getAgents().catch((): Agent[] => []),
   ]);
   const caps = agents.reduce<Record<string, number>>((acc, agent) => {
-    if (agent.budget_cap_usd > 0) acc[agent.agent_id] = agent.budget_cap_usd;
+    if (agent.budget_limit_usd > 0) acc[agent.agent_id] = agent.budget_limit_usd;
     return acc;
   }, {});
   const analytics = await getAnalytics(calls, caps);

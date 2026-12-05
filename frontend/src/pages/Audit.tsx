@@ -160,14 +160,15 @@ export default function AuditPage() {
           ...existing,
           {
             agent_id: agentId,
-            status: "active",
-            budget_cap_usd: 0,
             spend_usd: 0,
             calls: 0,
-            rate_limit_rpm: 0,
+            blocked_calls: 0,
+            is_paused: false,
+            budget_limit_usd: 0,
+            rate_limit_rpm: 30,
+            breaker_enabled: false,
+            circuit_tripped: false,
             auto_downgrade: false,
-            loop_breaker: false,
-            circuit_open: false,
           },
         ],
       };
@@ -332,8 +333,12 @@ export default function AuditPage() {
             Autopsy
           </h2>
           {autopsy.kind === "ready" && autopsy.result && (
-            <p className="numeric font-mono text-[14px] leading-[20px] text-signal">
-              {usd(flaggedWaste)}
+            <p
+              className={`numeric font-mono text-[14px] leading-[20px] ${
+                autopsy.result.partial ? "text-muted" : "text-signal"
+              }`}
+            >
+              {autopsy.result.partial ? "Incomplete" : usd(flaggedWaste)}
             </p>
           )}
         </div>
@@ -353,9 +358,19 @@ export default function AuditPage() {
 
         {autopsy.kind === "ready" && autopsy.result && (
           <div className="mt-4">
+            <StageErrors result={autopsy.result} />
+
             <WasteChart
-              loopWasteUsd={autopsy.result.redundancy_output.total_waste_usd}
-              overspendUsd={autopsy.result.router_output.total_overspend_usd}
+              loopWasteUsd={
+                autopsy.result.redundancy_output.error
+                  ? null
+                  : autopsy.result.redundancy_output.total_waste_usd
+              }
+              overspendUsd={
+                autopsy.result.router_output.error
+                  ? null
+                  : autopsy.result.router_output.total_overspend_usd
+              }
             />
 
             <div className="mt-8">
@@ -368,11 +383,58 @@ export default function AuditPage() {
   );
 }
 
+/**
+ * Lists whatever an audit stage failed on.
+ *
+ * The backend routes a failed node through `error_handler_node`, which returns
+ * the stage with an `error` string and empty flags. Rendering that as "no
+ * flagged calls" would assert the agent is clean when in fact nothing was
+ * examined, so the failure is surfaced explicitly here.
+ */
+function StageErrors({ result }: { result: AuditResult }) {
+  const stages = [
+    { name: "Loop detection", error: result.redundancy_output.error },
+    { name: "Model routing", error: result.router_output.error },
+    { name: "Report generation", error: result.report_output?.error ?? null },
+  ].filter((stage) => stage.error);
+
+  if (stages.length === 0) return null;
+
+  return (
+    <div className="space-y-4">
+      {stages.map((stage) => (
+        <div key={stage.name} className="flex items-start gap-2">
+          <span className="mt-[2px] shrink-0 text-signal">
+            <IconAlert />
+          </span>
+          <div className="min-w-0">
+            <p className="text-[14px] font-medium leading-[20px] text-signal">
+              {stage.name} failed
+            </p>
+            <p className="mt-1 break-words font-mono text-[14px] leading-[20px] text-muted">
+              {stage.error}
+            </p>
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function FlagList({ result }: { result: AuditResult }) {
   const loopFlags = result.redundancy_output.flags;
   const routerFlags = result.router_output.flags;
 
   if (loopFlags.length === 0 && routerFlags.length === 0) {
+    // A stage that errored contributes no flags, so "nothing found" would be a
+    // lie. Only assert a clean result when every stage actually ran.
+    if (result.partial) {
+      return (
+        <p className="text-[14px] leading-[20px] text-muted">
+          No findings available — a stage above failed before it could scan.
+        </p>
+      );
+    }
     return (
       <p className="text-[14px] leading-[20px] text-muted">
         No flagged calls in the last 24 hours.

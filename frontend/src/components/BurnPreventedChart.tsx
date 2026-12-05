@@ -17,17 +17,25 @@ type BurnPreventedChartProps = {
   series: TelemetryPoint[];
 };
 
-function formatClock(iso: string): string {
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return "";
-  return date.toLocaleTimeString("en-GB", {
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-}
-
+/**
+ * Y-axis money labels.
+ *
+ * Real spend often lands under a cent, and rounding those to 2 decimals prints
+ * the same label twice ("$0.01" for both 0.008 and 0.012). Scale the precision
+ * to the magnitude so every tick is distinguishable.
+ */
 function usdTick(value: number): string {
-  return `$${value < 1 ? value.toFixed(2) : value.toFixed(1)}`;
+  if (value === 0) return "$0";
+  const magnitude = Math.abs(value);
+  // Pick the *fewest* decimals that still distinguish the tick, rather than a
+  // fixed precision per magnitude band. Recharts hands these values over
+  // already rounded (0.006 arrives as 0.006, not 0.0060), so a band keyed on
+  // "< 0.01" would print four decimals for a value that only has three and
+  // produce a misleading trailing zero.
+  if (magnitude >= 1) return `$${value.toFixed(2)}`;
+  if (Number(value.toFixed(2)) === value) return `$${value.toFixed(2)}`;
+  if (Number(value.toFixed(3)) === value) return `$${value.toFixed(3)}`;
+  return `$${value.toFixed(4)}`;
 }
 
 export default function BurnPreventedChart({ series }: BurnPreventedChartProps) {
@@ -41,10 +49,10 @@ export default function BurnPreventedChart({ series }: BurnPreventedChartProps) 
   const data = useMemo(
     () =>
       series.map((point) => ({
-        t: point.t,
-        clock: formatClock(point.t),
-        burn: point.burn_usd,
-        prevented: point.prevented_usd,
+        clock: point.label,
+        burn: point.cumulative_spend_usd,
+        prevented: point.cumulative_saved_usd,
+        blocked: point.is_blocked,
       })),
     [series],
   );
@@ -97,7 +105,7 @@ export default function BurnPreventedChart({ series }: BurnPreventedChartProps) 
                 axisLine={false}
                 tickLine={false}
                 tickMargin={12}
-                width={64}
+                width={72}
                 tick={theme.axis}
                 tickFormatter={usdTick}
               />
