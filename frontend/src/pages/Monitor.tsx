@@ -114,53 +114,55 @@ export default function MonitorPage() {
   };
 
   return (
-    <div className="animate-bb-fade-up space-y-10">
-      <div
-        className={`flex flex-wrap items-center justify-between gap-4 rounded-card border px-5 py-3.5 transition-colors ${
-          workbenchEnabled
-            ? "border-emerald-500/30 bg-emerald-500/5"
-            : "border-rose-500/30 bg-rose-500/5"
-        }`}
-      >
-        <div className="space-y-0.5">
-          <p className="text-[14px] font-medium text-ink">
-            {workbenchEnabled
-              ? "Active AI Spend Firewall: Enforcing budgets, RPM limits, auto-downgrade, and 5-in-5m loop circuit breakers."
-              : "Unprotected Mode: Every agent call bills at full frontier rates with zero loop or budget protection."}
-          </p>
-          <p className="text-[12px] text-muted">
-            New to BurnBrake? Follow the{" "}
+    <div className="animate-bb-fade-up space-y-12">
+      <div className="flex flex-wrap items-center justify-between gap-4 rounded-card border border-hairline bg-surface px-6 py-4">
+        <div className="space-y-1">
+          <div className="flex items-center gap-2">
+            <span
+              aria-hidden
+              className={`h-1.5 w-1.5 rounded-full ${
+                workbenchEnabled ? "bg-ink" : "bg-signal"
+              }`}
+            />
+            <p className="text-[14px] font-medium leading-[20px] text-ink">
+              {workbenchEnabled
+                ? "Firewall active: budgets, RPM limits, auto-downgrade, and loop circuit breakers enforced"
+                : "Unprotected mode: every call bills at frontier rates with zero loop or budget protection"}
+            </p>
+          </div>
+          <p className="text-[12px] leading-[16px] text-muted">
+            Walk through the{" "}
             <Link to="/tutorial" className="underline hover:text-ink">
-              5-step interactive tutorial
+              5-step tutorial
             </Link>{" "}
             or read{" "}
             <Link to="/docs" className="underline hover:text-ink">
               Docs
-            </Link>
-            .
+            </Link>{" "}
+            to integrate with OpenAI or LangChain
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-3">
           <button
             type="button"
             onClick={() => setShowConnect((v) => !v)}
-            className="rounded-lg border border-hairline bg-surface px-3.5 py-2 font-mono text-[12px] font-medium text-ink transition-colors hover:border-muted"
+            className="rounded-lg border border-hairline bg-paper px-3 py-2 text-[14px] font-medium leading-[20px] text-ink transition-colors hover:border-muted"
           >
-            {showConnect ? "Hide Connect Agent" : "+ Connect Agent"}
+            {showConnect ? "Hide connect agent" : "Connect agent"}
           </button>
 
           <button
             type="button"
             disabled={workbenchBusy}
             onClick={() => void toggleWorkbenchMode()}
-            className={`shrink-0 rounded-lg px-4 py-2 font-mono text-[12px] font-semibold transition-colors disabled:opacity-50 ${
+            className={`shrink-0 rounded-lg px-4 py-2 font-mono text-[12px] font-medium leading-[16px] transition-colors disabled:opacity-50 ${
               workbenchEnabled
-                ? "border border-emerald-500/40 bg-emerald-500/15 text-emerald-700 hover:bg-emerald-500/25 dark:text-emerald-300"
+                ? "border border-hairline bg-paper text-ink hover:border-muted"
                 : "bg-signal text-surface hover:bg-signal/90"
             }`}
           >
-            {workbenchEnabled ? "Disable Guardrails" : "Enable Guardrails"}
+            {workbenchEnabled ? "Disable guardrails" : "Enable guardrails"}
           </button>
         </div>
       </div>
@@ -173,16 +175,15 @@ export default function MonitorPage() {
           {isEmptyState && (
             <section className="animate-bb-fade-up flex flex-col justify-between rounded-card border border-hairline bg-surface p-6 lg:col-span-2">
               <div className="space-y-2">
-                <p className="font-mono text-[11px] uppercase tracking-wider text-signal">
-                  Hackathon Demo Sandbox
+                <p className="font-mono text-[12px] text-signal">
+                  Demo sandbox
                 </p>
-                <h2 className="text-[18px] font-semibold text-ink">
-                  No Live Agents Connected Yet?
+                <h2 className="text-[18px] font-semibold leading-[24px] text-ink">
+                  No live agents connected yet
                 </h2>
-                <p className="text-[13px] leading-[20px] text-muted">
-                  Launch a continuous stream of 5 simulated enterprise agents
-                  (including a compounding-loop <code className="font-mono text-ink">research-bot</code>)
-                  and flip <strong>Guardrails ON/OFF</strong> mid-stream.
+                <p className="text-[14px] leading-[20px] text-muted">
+                  Launch a continuous stream of five simulated enterprise agents
+                  and toggle guardrails mid-run to compare counterfactual spend.
                 </p>
               </div>
               <div className="mt-6 flex flex-wrap items-center gap-3">
@@ -190,18 +191,18 @@ export default function MonitorPage() {
                   type="button"
                   disabled={streamBusy}
                   onClick={() => void onToggleContinuous()}
-                  className="inline-flex items-center gap-2 rounded-lg bg-signal px-5 py-2.5 text-[14px] font-medium text-surface transition-colors hover:bg-signal/90 disabled:opacity-50"
+                  className="inline-flex items-center gap-2 rounded-lg bg-signal px-5 py-2.5 text-[14px] font-medium leading-[20px] text-surface transition-colors hover:bg-signal/90 disabled:opacity-50"
                 >
                   <IconBolt />
-                  Start Continuous Demo
+                  Start continuous demo
                 </button>
                 <button
                   type="button"
                   disabled={simulating}
                   onClick={() => void onSimulateBatch()}
-                  className="rounded-lg border border-hairline px-4 py-2.5 text-[13px] font-medium text-ink transition-colors hover:border-muted disabled:opacity-50"
+                  className="rounded-lg border border-hairline px-4 py-2.5 text-[14px] font-medium leading-[20px] text-ink transition-colors hover:border-muted disabled:opacity-50"
                 >
-                  Run 1 Batch
+                  Run 1 batch
                 </button>
               </div>
             </section>
@@ -214,7 +215,7 @@ export default function MonitorPage() {
           <SpendTicker analytics={analytics} />
         </div>
 
-        <div className="flex shrink-0 flex-col items-stretch gap-2.5 sm:flex-row sm:items-center">
+        <div className="flex shrink-0 flex-col items-stretch gap-3 sm:flex-row sm:items-center">
           <div
             role="radiogroup"
             aria-label="Replay speed"
@@ -230,7 +231,7 @@ export default function MonitorPage() {
                   aria-checked={selected}
                   onClick={() => setSpeed(option.key)}
                   disabled={simulating || continuousRunning}
-                  className={`rounded-lg px-2.5 py-2 font-mono text-[13px] leading-[20px] transition-colors disabled:opacity-40 ${
+                  className={`rounded-lg px-3 py-2 font-mono text-[14px] leading-[20px] transition-colors disabled:opacity-40 ${
                     selected
                       ? "bg-hairline/60 font-medium text-ink"
                       : "text-muted hover:text-ink"
@@ -246,18 +247,18 @@ export default function MonitorPage() {
             type="button"
             onClick={onReset}
             disabled={resetting || simulating}
-            className="inline-flex shrink-0 items-center justify-center rounded-lg border border-hairline px-3.5 py-2.5 text-[13px] font-medium leading-[20px] text-muted transition-colors hover:border-muted hover:text-ink disabled:opacity-40"
+            className="inline-flex shrink-0 items-center justify-center rounded-lg border border-hairline px-4 py-2.5 text-[14px] font-medium leading-[20px] text-muted transition-colors hover:border-muted hover:text-ink disabled:opacity-40"
           >
-            {resetting ? "Resetting..." : "Reset Demo"}
+            {resetting ? "Resetting" : "Reset demo"}
           </button>
 
           <button
             type="button"
             onClick={() => void onSimulateBatch()}
             disabled={simulating || continuousRunning}
-            className="inline-flex shrink-0 items-center justify-center rounded-lg border border-hairline px-3.5 py-2.5 text-[13px] font-medium leading-[20px] text-ink transition-colors hover:border-muted disabled:opacity-40"
+            className="inline-flex shrink-0 items-center justify-center rounded-lg border border-hairline px-4 py-2.5 text-[14px] font-medium leading-[20px] text-ink transition-colors hover:border-muted disabled:opacity-40"
           >
-            {simulating ? "Running Batch..." : "1 Batch"}
+            {simulating ? "Running" : "1 batch"}
           </button>
 
           <button
@@ -266,12 +267,12 @@ export default function MonitorPage() {
             disabled={streamBusy}
             className={`inline-flex shrink-0 items-center justify-center gap-2 rounded-lg px-5 py-2.5 text-[14px] font-medium leading-[20px] transition-colors disabled:opacity-50 ${
               continuousRunning
-                ? "border border-rose-500/50 bg-rose-500/15 text-rose-600 hover:bg-rose-500/25 dark:text-rose-400"
+                ? "border border-signal text-signal hover:bg-signal/10"
                 : "bg-signal text-surface hover:bg-signal/90"
             }`}
           >
             <IconBolt />
-            {continuousRunning ? "Stop Continuous Stream" : "Continuous Demo"}
+            {continuousRunning ? "Stop stream" : "Continuous demo"}
           </button>
         </div>
       </div>

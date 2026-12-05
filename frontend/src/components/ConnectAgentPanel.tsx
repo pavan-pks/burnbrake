@@ -50,10 +50,10 @@ resp = client.chat.completions.create(
       });
       await refreshDashboard();
       setSavedNotice(
-        `Armed "${cleanId}" (${model}) with $${Number(budget || 5).toFixed(2)} cap & ${rpm} RPM.`,
+        `Armed ${cleanId} (${model}) with $${Number(budget || 5).toFixed(2)} cap and ${rpm} RPM`,
       );
     } catch {
-      setSavedNotice("Could not reach backend to register policy.");
+      setSavedNotice("Could not reach backend to register policy");
     } finally {
       setSaving(false);
     }
@@ -70,36 +70,36 @@ resp = client.chat.completions.create(
   };
 
   return (
-    <section className="animate-bb-fade-up rounded-card border border-hairline bg-surface p-6 space-y-5">
+    <section className="animate-bb-fade-up rounded-card border border-hairline bg-surface p-6 space-y-6">
       <div className="space-y-1">
-        <p className="font-mono text-[11px] uppercase tracking-wider text-signal">
-          Production SaaS Onboarding
+        <p className="font-mono text-[12px] text-signal">
+          Production onboarding
         </p>
-        <h2 className="text-[18px] font-semibold text-ink">
-          Connect Your Company&apos;s AI Agents
+        <h2 className="text-[18px] font-semibold leading-[24px] text-ink">
+          Connect your AI agents
         </h2>
-        <p className="text-[13px] leading-[20px] text-muted">
-          Choose your agent&apos;s model, set its budget &amp; rate limit, and point its
-          OpenAI/LangChain <code className="font-mono text-ink">base_url</code> at BurnBrake.
+        <p className="text-[14px] leading-[20px] text-muted">
+          Choose your agent&apos;s model, set its budget and rate limit, and point its
+          OpenAI or LangChain <code className="font-mono text-ink">base_url</code> at BurnBrake.
         </p>
       </div>
 
-      <form onSubmit={onRegister} className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      <form onSubmit={onRegister} className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <label className="space-y-1 text-[12px] text-muted">
           <span>Agent ID</span>
           <input
             type="text"
             value={agentId}
             onChange={(e) => setAgentId(e.target.value)}
-            className="w-full rounded-lg border border-hairline bg-paper px-3 py-2 font-mono text-[13px] text-ink focus:outline-none"
+            className="w-full rounded-lg border border-hairline bg-paper px-3 py-2 font-mono text-[14px] text-ink focus:outline-none"
           />
         </label>
         <label className="space-y-1 text-[12px] text-muted">
-          <span>Primary Model</span>
+          <span>Primary model</span>
           <select
             value={model}
             onChange={(e) => setModel(e.target.value)}
-            className="w-full rounded-lg border border-hairline bg-paper px-3 py-2 font-mono text-[13px] text-ink focus:outline-none"
+            className="w-full rounded-lg border border-hairline bg-paper px-3 py-2 font-mono text-[14px] text-ink focus:outline-none"
           >
             {AGENT_MODELS.map((m) => (
               <option key={m.id} value={m.id}>
@@ -109,29 +109,29 @@ resp = client.chat.completions.create(
           </select>
         </label>
         <label className="space-y-1 text-[12px] text-muted">
-          <span>Budget Cap (USD)</span>
+          <span>Budget cap (USD)</span>
           <input
             type="number"
             step="0.50"
             min="0.05"
             value={budget}
             onChange={(e) => setBudget(e.target.value)}
-            className="w-full rounded-lg border border-hairline bg-paper px-3 py-2 font-mono text-[13px] text-ink focus:outline-none"
+            className="numeric w-full rounded-lg border border-hairline bg-paper px-3 py-2 font-mono text-[14px] text-ink focus:outline-none"
           />
         </label>
         <label className="space-y-1 text-[12px] text-muted">
-          <span>Rate Limit (RPM)</span>
+          <span>Rate limit (RPM)</span>
           <input
             type="number"
             min="1"
             value={rpm}
             onChange={(e) => setRpm(e.target.value)}
-            className="w-full rounded-lg border border-hairline bg-paper px-3 py-2 font-mono text-[13px] text-ink focus:outline-none"
+            className="numeric w-full rounded-lg border border-hairline bg-paper px-3 py-2 font-mono text-[14px] text-ink focus:outline-none"
           />
         </label>
 
-        <div className="sm:col-span-2 lg:col-span-4 flex flex-wrap items-center justify-between gap-3 pt-1">
-          <label className="inline-flex items-center gap-2 text-[13px] text-ink cursor-pointer">
+        <div className="sm:col-span-2 lg:col-span-4 flex flex-wrap items-center justify-between gap-4 pt-1">
+          <label className="inline-flex cursor-pointer items-center gap-2 text-[14px] text-ink">
             <input
               type="checkbox"
               checked={autoDowngrade}
@@ -139,10 +139,10 @@ resp = client.chat.completions.create(
               className="h-4 w-4 accent-signal"
             />
             <span>
-              Auto-downgrade trivial prompts (→{" "}
+              Auto-downgrade trivial prompts ({" "}
               <code className="font-mono text-[12px] text-muted">
                 {selectedModelMeta.downgradeTo}
-              </code>
+              </code>{" "}
               )
             </span>
           </label>
@@ -150,33 +150,33 @@ resp = client.chat.completions.create(
           <button
             type="submit"
             disabled={saving}
-            className="rounded-lg bg-ink px-4 py-2 text-[13px] font-medium text-surface transition-colors hover:opacity-90 disabled:opacity-50"
+            className="rounded-lg bg-ink px-4 py-2 text-[14px] font-medium text-surface transition-opacity hover:opacity-90 disabled:opacity-50"
           >
-            {saving ? "Arming..." : "Register & Arm Agent"}
+            {saving ? "Arming" : "Register and arm agent"}
           </button>
         </div>
       </form>
 
       {savedNotice && (
-        <p className="font-mono text-[12px] text-emerald-600 dark:text-emerald-400">
+        <p className="font-mono text-[12px] text-ink">
           {savedNotice}
         </p>
       )}
 
       <div className="space-y-2">
         <div className="flex items-center justify-between">
-          <span className="font-mono text-[11px] text-muted">
-            Drop-in SDK Snippet (keys stay on your side, never stored)
+          <span className="font-mono text-[12px] text-muted">
+            SDK snippet (provider keys stay in your environment)
           </span>
           <button
             type="button"
             onClick={() => void onCopy()}
-            className="font-mono text-[11px] text-signal hover:underline"
+            className="font-mono text-[12px] text-signal hover:underline"
           >
-            {copied ? "Copied!" : "Copy snippet"}
+            {copied ? "Copied" : "Copy snippet"}
           </button>
         </div>
-        <pre className="overflow-x-auto rounded-lg border border-hairline bg-paper p-3 font-mono text-[12px] leading-[18px] text-ink">
+        <pre className="overflow-x-auto rounded-lg border border-hairline bg-paper p-4 font-mono text-[12px] leading-[20px] text-ink">
           {snippet}
         </pre>
       </div>

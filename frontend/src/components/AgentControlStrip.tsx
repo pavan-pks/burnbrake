@@ -66,56 +66,68 @@ export default function AgentControlStrip({
           id="agent-controls-heading"
           className="text-[18px] font-semibold leading-[24px] text-ink"
         >
-          Per-Agent Firewall Policies
+          Per-agent policies
         </h2>
-        <span className="text-[12px] text-muted">
+        <span className="text-[14px] leading-[20px] text-muted">
           {workbenchEnabled
-            ? "Policies enforced live on every proxy request"
-            : "Guardrails OFF — turn ON in header to enforce"}
+            ? "Enforced on every proxy request"
+            : "Guardrails off — enable in header to enforce"}
         </span>
       </div>
 
       <div className="overflow-x-auto rounded-card border border-hairline bg-surface">
-        <table className="w-full min-w-[680px] text-left text-[13px]">
+        <table className="w-full min-w-[680px] text-left text-[14px] leading-[20px]">
           <thead>
             <tr className="border-b border-hairline text-[12px] text-muted">
-              <th className="px-4 py-3 font-medium">Agent ID</th>
-              <th className="px-4 py-3 font-medium">Spend / Cap</th>
-              <th className="px-4 py-3 font-medium">Calls (Blocked)</th>
-              <th className="px-4 py-3 font-medium">Status</th>
-              <th className="px-4 py-3 font-medium text-right">Live Controls</th>
+              <th className="px-4 py-3 font-medium">Agent</th>
+              <th className="px-4 py-3 font-medium">Spend / cap</th>
+              <th className="px-4 py-3 font-medium">Calls</th>
+              <th className="px-4 py-3 font-medium">State</th>
+              <th className="px-4 py-3 font-medium text-right">Controls</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-hairline">
             {agents.map((agent) => {
               const busy = busyId === agent.agent_id;
+              const trippedOrPaused = agent.is_paused || agent.circuit_tripped;
               const statusLabel = agent.is_paused
-                ? "PAUSED"
+                ? "Paused"
                 : agent.circuit_tripped
-                  ? "CIRCUIT TRIPPED"
-                  : "ACTIVE";
-              const statusClass =
-                agent.is_paused || agent.circuit_tripped
-                  ? "text-rose-600 dark:text-rose-400"
-                  : "text-emerald-600 dark:text-emerald-400";
+                  ? "Circuit tripped"
+                  : "Armed";
 
               return (
-                <tr key={agent.agent_id} className="hover:bg-paper/60">
+                <tr
+                  key={agent.agent_id}
+                  className="transition-colors hover:bg-paper/60"
+                >
                   <td className="px-4 py-3 font-mono font-medium text-ink">
                     {agent.agent_id}
                   </td>
-                  <td className="px-4 py-3 font-mono text-ink">
+                  <td className="numeric px-4 py-3 font-mono text-ink">
                     ${agent.spend_usd.toFixed(4)}{" "}
                     <span className="text-muted">
                       / ${agent.budget_limit_usd.toFixed(2)}
                     </span>
                   </td>
-                  <td className="px-4 py-3 font-mono text-ink">
+                  <td className="numeric px-4 py-3 font-mono text-ink">
                     {agent.calls}{" "}
                     <span className="text-muted">({agent.blocked_calls} blocked)</span>
                   </td>
-                  <td className={`px-4 py-3 font-mono text-[12px] font-semibold ${statusClass}`}>
-                    {statusLabel}
+                  <td className="px-4 py-3 font-mono text-[12px]">
+                    <span
+                      className={`inline-flex items-center gap-2 ${
+                        trippedOrPaused ? "font-medium text-signal" : "text-muted"
+                      }`}
+                    >
+                      <span
+                        aria-hidden
+                        className={`h-1.5 w-1.5 rounded-full ${
+                          trippedOrPaused ? "bg-signal" : "bg-ink"
+                        }`}
+                      />
+                      {statusLabel}
+                    </span>
                   </td>
                   <td className="px-4 py-3 text-right">
                     <div className="inline-flex items-center gap-2">
@@ -123,34 +135,34 @@ export default function AgentControlStrip({
                         type="button"
                         disabled={busy}
                         onClick={() => void toggleDowngrade(agent)}
-                        className={`rounded-md border px-2.5 py-1 font-mono text-[11px] transition-colors disabled:opacity-40 ${
+                        className={`rounded-lg border px-3 py-1 font-mono text-[12px] transition-colors disabled:opacity-40 ${
                           agent.auto_downgrade
-                            ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
-                            : "border-hairline text-muted hover:text-ink"
+                            ? "border-ink bg-ink text-surface"
+                            : "border-hairline text-muted hover:border-muted hover:text-ink"
                         }`}
                       >
-                        Downgrade: {agent.auto_downgrade ? "ON" : "OFF"}
+                        Downgrade: {agent.auto_downgrade ? "On" : "Off"}
                       </button>
                       <button
                         type="button"
                         disabled={busy}
                         onClick={() => void togglePause(agent)}
-                        className={`rounded-md border px-2.5 py-1 font-mono text-[11px] transition-colors disabled:opacity-40 ${
+                        className={`rounded-lg border px-3 py-1 font-mono text-[12px] transition-colors disabled:opacity-40 ${
                           agent.is_paused
-                            ? "border-rose-500/40 bg-rose-500/10 text-rose-600 dark:text-rose-400"
-                            : "border-hairline text-muted hover:text-ink"
+                            ? "border-signal text-signal hover:bg-signal/10"
+                            : "border-hairline text-muted hover:border-muted hover:text-ink"
                         }`}
                       >
-                        {agent.is_paused ? "Resume" : "Kill Switch"}
+                        {agent.is_paused ? "Resume" : "Pause"}
                       </button>
                       {agent.circuit_tripped && (
                         <button
                           type="button"
                           disabled={busy}
                           onClick={() => void onResetBreaker(agent)}
-                          className="rounded-md border border-amber-500/40 bg-amber-500/10 px-2.5 py-1 font-mono text-[11px] text-amber-600 transition-colors hover:bg-amber-500/20 disabled:opacity-40 dark:text-amber-400"
+                          className="rounded-lg border border-signal px-3 py-1 font-mono text-[12px] text-signal transition-colors hover:bg-signal/10 disabled:opacity-40"
                         >
-                          Reset Breaker
+                          Reset breaker
                         </button>
                       )}
                     </div>

@@ -77,13 +77,13 @@ export default function Navbar() {
   return (
     <header className="sticky top-0 z-30 border-b border-hairline bg-paper/95 backdrop-blur">
       <div className="mx-auto max-w-page">
-        <nav className="flex min-h-16 w-full flex-wrap items-center justify-between gap-3 px-4 py-2 sm:px-6">
-          <div className="flex items-center gap-6">
+        <nav className="flex h-16 w-full items-center justify-between gap-4 px-4 sm:px-6">
+          <div className="flex items-center gap-6 sm:gap-8">
             <Link
               to="/"
-              className="flex items-center gap-2 text-[18px] font-bold leading-[24px] tracking-[-0.02em] text-ink"
+              className="flex items-center gap-2 text-[18px] font-semibold leading-[24px] tracking-[-0.02em] text-ink"
             >
-              <span className="inline-block h-2.5 w-2.5 rounded-sm bg-signal" aria-hidden />
+              <span className="inline-block h-2 w-2 rounded-sm bg-signal" aria-hidden />
               BurnBrake
             </Link>
 
@@ -97,7 +97,7 @@ export default function Navbar() {
                       to={link.href}
                       aria-current={active ? "page" : undefined}
                       className={`text-[14px] leading-[20px] transition-colors ${
-                        active ? "font-semibold text-ink" : "text-muted hover:text-ink"
+                        active ? "font-medium text-ink" : "text-muted hover:text-ink"
                       }`}
                     >
                       {link.label}
@@ -108,7 +108,7 @@ export default function Navbar() {
             </ul>
           </div>
 
-          <div className="flex items-center gap-2.5 sm:gap-3">
+          <div className="flex items-center gap-3">
             <button
               type="button"
               role="switch"
@@ -117,23 +117,23 @@ export default function Navbar() {
               onClick={() => void toggleWorkbenchMode()}
               title={
                 workbenchEnabled
-                  ? "BurnBrake Guardrails ON: loops, caps, and auto-downgrade enforced"
-                  : "BurnBrake Guardrails OFF: raw unprotected frontier bleed"
+                  ? "Guardrails on: loops, caps, and auto-downgrade enforced"
+                  : "Guardrails off: unprotected frontier billing"
               }
-              className={`flex items-center gap-2 rounded-lg border px-3 py-1.5 font-mono text-[12px] font-medium leading-[18px] transition-colors disabled:opacity-50 ${
+              className={`flex items-center gap-2 rounded-lg border px-3 py-2 font-mono text-[12px] font-medium leading-[16px] transition-colors disabled:opacity-50 ${
                 workbenchEnabled
-                  ? "border-emerald-500/50 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
-                  : "border-rose-500/50 bg-rose-500/10 text-rose-600 dark:text-rose-400"
+                  ? "border-hairline bg-surface text-ink hover:border-muted"
+                  : "border-signal/40 bg-surface text-signal hover:border-signal"
               }`}
             >
               <span
                 aria-hidden
-                className={`h-2 w-2 rounded-full ${
-                  workbenchEnabled ? "bg-emerald-500" : "bg-rose-500 animate-pulse"
+                className={`h-1.5 w-1.5 rounded-full ${
+                  workbenchEnabled ? "bg-ink" : "bg-signal"
                 }`}
               />
               <span>
-                Guardrails: {workbenchEnabled ? "ON (Protected)" : "OFF (Unprotected)"}
+                Guardrails: {workbenchEnabled ? "On" : "Off"}
               </span>
             </button>
 
@@ -142,7 +142,7 @@ export default function Navbar() {
               onClick={toggleTheme}
               aria-label={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
               aria-pressed={theme === "dark"}
-              className="flex items-center gap-1.5 rounded-lg border border-hairline px-2.5 py-1.5 text-[13px] leading-[18px] text-muted transition-colors hover:border-muted hover:text-ink"
+              className="flex items-center gap-2 rounded-lg border border-hairline px-3 py-2 text-[14px] leading-[20px] text-muted transition-colors hover:border-muted hover:text-ink"
             >
               {theme === "dark" ? <IconSun /> : <IconMoon />}
               <span className="hidden md:inline">
@@ -150,15 +150,15 @@ export default function Navbar() {
               </span>
             </button>
 
-            <div role="status" aria-live="polite" className="flex items-center gap-1.5 pl-1">
+            <div role="status" aria-live="polite" className="flex items-center gap-2 pl-1">
               <span
                 aria-hidden
-                className={`h-2 w-2 rounded-full ${
-                  online ? (streamConnected ? "bg-emerald-500" : "bg-ink") : "animate-pulse bg-muted"
+                className={`h-1.5 w-1.5 rounded-full ${
+                  online ? (streamConnected ? "bg-ink" : "bg-muted") : "bg-muted"
                 }`}
               />
-              <span className="hidden text-[13px] leading-[18px] text-muted sm:inline">
-                {online ? (streamConnected ? "Live" : "Online") : "Waking..."}
+              <span className="hidden text-[14px] leading-[20px] text-muted sm:inline">
+                {online ? (streamConnected ? "Live" : "Online") : "Connecting"}
               </span>
             </div>
           </div>
