@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { Link, useLocation } from "react-router-dom";
+import BurnBrakeLogo from "@/components/BurnBrakeLogo";
 import { IconMoon, IconSun } from "@/components/icons";
 import { checkHealth } from "@/lib/api";
 import { toggleWorkbenchMode, useLiveTelemetry } from "@/lib/liveStore";
@@ -101,11 +102,12 @@ export default function AppShell({ children }: { children: ReactNode }) {
         <div className="px-2 pt-1">
           <Link
             to="/"
-            className="text-[18px] font-semibold leading-[24px] tracking-[-0.02em] text-ink"
+            className="inline-flex items-center gap-2.5 text-[18px] font-semibold leading-[24px] tracking-[-0.02em] text-ink"
           >
-            BurnBrake
+            <BurnBrakeLogo size={22} />
+            <span>BurnBrake</span>
           </Link>
-          <p className="mt-1 font-mono text-[12px] text-muted">
+          <p className="mt-1.5 text-[12px] text-muted">
             AI spend circuit breaker
           </p>
         </div>

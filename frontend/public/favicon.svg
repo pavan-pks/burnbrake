@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-labelledby="title">
+  <title id="title">BurnBrake</title>
+  <style>
+    .loop { fill: #181818; }
+    .blade { fill: #d9381e; }
+    @media (prefers-color-scheme: dark) {
+      .loop { fill: #f4f4f5; }
+      .blade { fill: #ff5c3d; }
+    }
+  </style>
+  <path class="loop" d="M 224 128 A 96 96 0 1 1 128 32 L 128 72 A 56 56 0 1 0 184 128 Z"/>
+  <path class="blade" d="M 134 102 L 202 34 L 222 54 L 154 122 Z"/>
+</svg>
