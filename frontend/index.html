@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="description" content="The AI spend circuit breaker." />
+    <title>BurnBrake</title>
+    <!--
+      Runs before first paint, synchronously while the parser is still in the
+      head. Without it the document paints in the light palette and then snaps
+      to dark once React mounts — a white flash that is very visible on a dark
+      screen. Failures are swallowed so browsers that throw on localStorage
+      (private mode, hardened settings) cannot break the page.
+    -->
+    <script>
+      (function () {
+        try {
+          var stored = localStorage.getItem("burnbrake-theme");
+          var dark =
+            stored === "dark" ||
+            (stored !== "light" &&
+              window.matchMedia("(prefers-color-scheme: dark)").matches);
+          document.documentElement.classList.toggle("dark", dark);
+        } catch (e) {}
+      })();
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
