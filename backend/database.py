@@ -181,7 +181,10 @@ def get_analytics() -> dict[str, Any]:
                     COALESCE(tokens_in, 0)::int AS tokens_in,
                     COALESCE(tokens_out, 0)::int AS tokens_out,
                     COALESCE(cost_usd, 0.0)::float AS cost_usd,
-                    COALESCE(unprotected_cost_usd, cost_usd + COALESCE(saved_usd, 0.0), 0.0)::float AS unprotected_cost_usd,
+                    GREATEST(
+                        COALESCE(unprotected_cost_usd, 0.0),
+                        COALESCE(cost_usd, 0.0) + COALESCE(saved_usd, 0.0)
+                    )::float AS unprotected_cost_usd,
                     COALESCE(saved_usd, 0.0)::float AS saved_usd,
                     COALESCE(is_blocked, FALSE) AS is_blocked,
                     COALESCE(latency_ms, 0)::int AS latency_ms,
@@ -201,7 +204,15 @@ def get_analytics() -> dict[str, Any]:
                 """
                 SELECT
                     COALESCE(SUM(cost_usd), 0.0)::float AS total_spend_usd,
-                    COALESCE(SUM(COALESCE(unprotected_cost_usd, cost_usd + COALESCE(saved_usd, 0.0))), 0.0)::float AS total_unprotected_usd,
+                    COALESCE(
+                        SUM(
+                            GREATEST(
+                                COALESCE(unprotected_cost_usd, 0.0),
+                                COALESCE(cost_usd, 0.0) + COALESCE(saved_usd, 0.0)
+                            )
+                        ),
+                        0.0
+                    )::float AS total_unprotected_usd,
                     COALESCE(SUM(saved_usd), 0.0)::float AS total_saved_usd,
                     COALESCE(SUM(tokens_in + tokens_out), 0)::int AS total_tokens,
                     COUNT(DISTINCT agent_id)::int AS active_agents
