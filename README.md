@@ -78,11 +78,123 @@ BurnBrake replaces passive billing alerts with **inline deterministic enforcemen
 
 ---
 
+## Tech Stack
+
+| Layer | Technologies & Versions | Purpose |
+| :--- | :--- | :--- |
+| **Backend API** | **Python 3.11+**, **FastAPI**, **Uvicorn**, **Pydantic**, **AnyIO** | Async HTTP/SSE server, OpenAI-compatible proxy endpoint, policy CRUD, and LangGraph audit routes |
+| **LLM Routing & Orchestration** | **LiteLLM**, **LangGraph** | Unified multi-provider passthrough (OpenAI, Anthropic, Gemini) + 3-node stateful cost audit workflow |
+| **AI & Vector Embeddings** | **Google Gemini (`gemini-3.5-flash-lite`)**, **`gemini-embedding-001` (768-dim)** | Batched prompt complexity scoring (`1–10`) in `model_router` and semantic embeddings for loop detection |
+| **Database & Vector Index** | **Neon PostgreSQL**, **`pgvector` (HNSW `vector_cosine_ops`)**, **`psycopg`** | Relational call/policy/report storage + sub-millisecond cosine similarity queries (`> 0.92`) |
+| **Frontend & Visualization** | **React 18**, **TypeScript 5.9**, **Vite 5**, **Tailwind CSS 3**, **React Router 6**, **Recharts 3**, **React Flow (`@xyflow/react` 12)**, **`react-markdown`**, **`remark-gfm`** | 8-route operator console with live counterfactual area charts, model/budget bar charts, interactive gateway topology, and Markdown autopsy briefs |
+| **Typography & Design System** | **Geist Sans**, **Geist Mono** (`@fontsource`), **SVG Brand Mark (`Severed Loop`)** | High-contrast paper/ink tokens (`light-dark()`) with Signal Vermilion (`#d9381e` / `#ff5c3d`) accent |
+| **Verification & Tooling** | **`pytest`**, **FastAPI `TestClient`**, **ESLint**, **TypeScript (`tsc --noEmit`)**, **Playwright** | 7 backend invariant tests, 50-request reproducible proxy benchmark, static/render checks |
+
+---
+
+## How It Works (Deep Dive)
+
+### 1. The 4-Stage Inline Firewall (`backend/proxy.py`)
+
+Every request sent to `POST /proxy/v1/chat/completions` with an `X-Agent-ID` header runs synchronously through four deterministic gates before touching `litellm.acompletion`:
+
+1. **Global Guardrails Check (`get_workbench_mode`):**
+   - If **Guardrails: Off**, BurnBrake forwards the request at raw requested-model rates and logs `unprotected_cost_usd == cost_usd` (`saved_usd = 0`) so operators can compare unprotected vs. protected burn live — while preserving persisted `circuit_tripped` and `is_paused` flags in `agent_policies`.
+2. **Gate 1 — Kill Switch (`is_paused` / `circuit_tripped`):**
+   - Reads the agent's policy from `agent_policies`. If paused or already tripped (`breaker_enabled && circuit_tripped`), immediately returns `HTTP 429` without calling the upstream provider.
+3. **Gate 2 — `5-in-5m` Semantic Loop Breaker (`pgvector` HNSW):**
+   - Generates a `768`-dimensional prompt embedding (`embeddings.py`) and runs `count_recent_similar_calls` against `llm_calls.embedding` using `pgvector` HNSW cosine similarity (`> 0.92`) over a 5-minute window.
+   - Once an agent sends `>= 3` near-identical calls in 5 minutes, BurnBrake trips `circuit_tripped = true`, increments `blocked_calls`, records counterfactual `saved_usd`, publishes an SSE `blocked` event, and returns `HTTP 429`.
+4. **Gate 3 — Atomic Pre-Dispatch Reservation (`_ReservationTracker`):**
+   - Uses a `threading.Lock()`-protected in-memory reservation tracker (`_reserved_spend` and `_in_flight_calls`) combined with `get_agent_spend` and `count_calls_last_minute` in Postgres.
+   - Rejects requests with `HTTP 429` if `(current_db_spend + in_flight_spend) >= budget_limit_usd` or `(current_db_rpm + in_flight_cnt) >= rate_limit_rpm`, preventing concurrent async bursts from overshooting dollar caps.
+5. **Gate 4 — Provider-Aware Auto-Downgrade:**
+   - When `auto_downgrade = true` and a frontier model is requested, BurnBrake routes to the matching low-cost tier (`gpt-4o-mini`, `claude-3-5-haiku`, or `gemini-3.5-flash-lite`), calculates `unprotected_cost_usd` (what the frontier model would have billed) minus `cost_usd` (actual mini-tier cost), and records exact `saved_usd`.
+   - **Zero credential persistence:** Upstream `Authorization` bearer keys are forwarded in memory only and never written to PostgreSQL or disk.
+
+### 2. Real-Time SSE Telemetry & Counterfactual Pricing (`backend/events.py`, `frontend/src/lib/liveStore.tsx`)
+
+- Every `call`, `blocked` (`429`), `downgraded`, `mode_changed`, or `reset` action emits a structured event over `GET /api/stream` (`text/event-stream`).
+- The frontend `liveStore` updates the `Live firewall log`, `SpendTicker` (`Total unprotected`, `Actual billed`, `Net money saved`, `Total tokens`, `Avg latency`), `Counterfactual spend` area chart, and `Spend vs. budget cap` bar chart in real time.
+
+### 3. The 3-Stage LangGraph Cost Audit (`backend/graph.py` & `backend/agents/`)
+
+Triggering `POST /api/audit` for any `agent_id` (with a 24-hour lookback) executes a three-node LangGraph `StateGraph`:
+
+1. **`redundancy_detector.py`:** Queries `get_redundant_pairs` via `pgvector` (`cosine > 0.92`) and scans for structural prompt bloat (`tokens_in > 2000` and `tokens_in > tokens_out * 15`), computing `total_waste_usd`.
+2. **`model_router.py`:** Excludes call IDs already flagged by `redundancy_detector` (preventing double-counting), then batch-scores remaining calls (`1–10` complexity) via `gemini-3.5-flash-lite` to quantify `overspend_usd` (`cost_actual_usd - cost_mini_usd`).
+3. **`report_generator.py`:** Synthesizes an executive Markdown **Cost Autopsy Report** saved to `reports`, surfacing `total_waste_usd`, `total_overspend_usd`, and `grand_total_usd` alongside `AutopsyRouterChart` and one-click `Apply fixes`.
+   - If any LangGraph node fails (e.g., missing `GEMINI_API_KEY`), `error_handler_node` captures the stage error and surfaces `partial: true` with explicit per-stage diagnostics instead of reporting a misleading "0 waste" clean bill.
+
+### 4. PostgreSQL + `pgvector` Schema (`backend/schema.sql`)
+
+- **`llm_calls`:** Stores `agent_id`, `task_id`, `run_id`, `prompt`, `requested_model`, `served_model`, `tokens_in`, `tokens_out`, `cost_usd`, `unprotected_cost_usd`, `saved_usd`, `is_blocked`, `latency_ms`, and `embedding vector(768)` indexed with `USING hnsw (embedding vector_cosine_ops)`.
+- **`agent_policies`:** Stores per-agent `budget_limit_usd`, `rate_limit_rpm`, `breaker_enabled`, `circuit_tripped`, `auto_downgrade`, `is_paused`, and `blocked_calls`.
+- **`reports`:** Stores generated Markdown autopsy briefs and recoverable waste totals per agent.
+
+---
+
 ## Architecture
 
 BurnBrake cleanly separates **hot-path inline enforcement** (FastAPI + LiteLLM + Neon `pgvector`), **asynchronous diagnostic auditing** (LangGraph 3-node workflow), and **real-time operator telemetry** (Vite 5 + React 18 + SSE + Recharts + React Flow).
 
-### Architecture Diagram
+### Tech Stack
+
+| Layer | Technologies & Versions | Purpose |
+| :--- | :--- | :--- |
+| **Backend API** | **Python 3.11+**, **FastAPI**, **Uvicorn**, **Pydantic**, **AnyIO** | Async HTTP/SSE server, OpenAI-compatible proxy endpoint, policy CRUD, and LangGraph audit routes |
+| **LLM Routing & Orchestration** | **LiteLLM**, **LangGraph** | Unified multi-provider passthrough (OpenAI, Anthropic, Gemini) + 3-node stateful cost audit workflow |
+| **AI & Vector Embeddings** | **Google Gemini (`gemini-3.5-flash-lite`)**, **`gemini-embedding-001` (768-dim)** | Batched prompt complexity scoring (`1–10`) in `model_router` and semantic embeddings for loop detection |
+| **Database & Vector Index** | **Neon PostgreSQL**, **`pgvector` (HNSW `vector_cosine_ops`)**, **`psycopg`** | Relational call/policy/report storage + sub-millisecond cosine similarity queries (`> 0.92`) |
+| **Frontend & Visualization** | **React 18**, **TypeScript 5.9**, **Vite 5**, **Tailwind CSS 3**, **React Router 6**, **Recharts 3**, **React Flow (`@xyflow/react` 12)**, **`react-markdown`**, **`remark-gfm`** | 8-route operator console with live counterfactual area charts, model/budget bar charts, interactive gateway topology, and Markdown autopsy briefs |
+| **Typography & Design System** | **Geist Sans**, **Geist Mono** (`@fontsource`), **SVG Brand Mark (`Severed Loop`)** | High-contrast paper/ink tokens (`light-dark()`) with Signal Vermilion (`#d9381e` / `#ff5c3d`) accent |
+| **Verification & Tooling** | **`pytest`**, **FastAPI `TestClient`**, **ESLint**, **TypeScript (`tsc --noEmit`)**, **Playwright** | 7 backend invariant tests, 50-request reproducible proxy benchmark, static/render checks |
+
+---
+
+## How It Works (Deep Dive)
+
+### 1. The 4-Stage Inline Firewall (`backend/proxy.py`)
+
+Every request sent to `POST /proxy/v1/chat/completions` with an `X-Agent-ID` header runs synchronously through four deterministic gates before touching `litellm.acompletion`:
+
+1. **Global Guardrails Check (`get_workbench_mode`):**
+   - If **Guardrails: Off**, BurnBrake forwards the request at raw requested-model rates and logs `unprotected_cost_usd == cost_usd` (`saved_usd = 0`) so operators can compare unprotected vs. protected burn live — while preserving persisted `circuit_tripped` and `is_paused` flags in `agent_policies`.
+2. **Gate 1 — Kill Switch (`is_paused` / `circuit_tripped`):**
+   - Reads the agent's policy from `agent_policies`. If paused or already tripped (`breaker_enabled && circuit_tripped`), immediately returns `HTTP 429` without calling the upstream provider.
+3. **Gate 2 — `5-in-5m` Semantic Loop Breaker (`pgvector` HNSW):**
+   - Generates a `768`-dimensional prompt embedding (`embeddings.py`) and runs `count_recent_similar_calls` against `llm_calls.embedding` using `pgvector` HNSW cosine similarity (`> 0.92`) over a 5-minute window.
+   - Once an agent sends `>= 3` near-identical calls in 5 minutes, BurnBrake trips `circuit_tripped = true`, increments `blocked_calls`, records counterfactual `saved_usd`, publishes an SSE `blocked` event, and returns `HTTP 429`.
+4. **Gate 3 — Atomic Pre-Dispatch Reservation (`_ReservationTracker`):**
+   - Uses a `threading.Lock()`-protected in-memory reservation tracker (`_reserved_spend` and `_in_flight_calls`) combined with `get_agent_spend` and `count_calls_last_minute` in Postgres.
+   - Rejects requests with `HTTP 429` if `(current_db_spend + in_flight_spend) >= budget_limit_usd` or `(current_db_rpm + in_flight_cnt) >= rate_limit_rpm`, preventing concurrent async bursts from overshooting dollar caps.
+5. **Gate 4 — Provider-Aware Auto-Downgrade:**
+   - When `auto_downgrade = true` and a frontier model is requested, BurnBrake routes to the matching low-cost tier (`gpt-4o-mini`, `claude-3-5-haiku`, or `gemini-3.5-flash-lite`), calculates `unprotected_cost_usd` (what the frontier model would have billed) minus `cost_usd` (actual mini-tier cost), and records exact `saved_usd`.
+   - **Zero credential persistence:** Upstream `Authorization` bearer keys are forwarded in memory only and never written to PostgreSQL or disk.
+
+### 2. Real-Time SSE Telemetry & Counterfactual Pricing (`backend/events.py`, `frontend/src/lib/liveStore.tsx`)
+
+- Every `call`, `blocked` (`429`), `downgraded`, `mode_changed`, or `reset` action emits a structured event over `GET /api/stream` (`text/event-stream`).
+- The frontend `liveStore` updates the `Live firewall log`, `SpendTicker` (`Total unprotected`, `Actual billed`, `Net money saved`, `Total tokens`, `Avg latency`), `Counterfactual spend` area chart, and `Spend vs. budget cap` bar chart in real time.
+
+### 3. The 3-Stage LangGraph Cost Audit (`backend/graph.py` & `backend/agents/`)
+
+Triggering `POST /api/audit` for any `agent_id` (with a 24-hour lookback) executes a three-node LangGraph `StateGraph`:
+
+1. **`redundancy_detector.py`:** Queries `get_redundant_pairs` via `pgvector` (`cosine > 0.92`) and scans for structural prompt bloat (`tokens_in > 2000` and `tokens_in > tokens_out * 15`), computing `total_waste_usd`.
+2. **`model_router.py`:** Excludes call IDs already flagged by `redundancy_detector` (preventing double-counting), then batch-scores remaining calls (`1–10` complexity) via `gemini-3.5-flash-lite` to quantify `overspend_usd` (`cost_actual_usd - cost_mini_usd`).
+3. **`report_generator.py`:** Synthesizes an executive Markdown **Cost Autopsy Report** saved to `reports`, surfacing `total_waste_usd`, `total_overspend_usd`, and `grand_total_usd` alongside `AutopsyRouterChart` and one-click `Apply fixes`.
+   - If any LangGraph node fails (e.g., missing `GEMINI_API_KEY`), `error_handler_node` captures the stage error and surfaces `partial: true` with explicit per-stage diagnostics instead of reporting a misleading "0 waste" clean bill.
+
+### 4. PostgreSQL + `pgvector` Schema (`backend/schema.sql`)
+
+- **`llm_calls`:** Stores `agent_id`, `task_id`, `run_id`, `prompt`, `requested_model`, `served_model`, `tokens_in`, `tokens_out`, `cost_usd`, `unprotected_cost_usd`, `saved_usd`, `is_blocked`, `latency_ms`, and `embedding vector(768)` indexed with `USING hnsw (embedding vector_cosine_ops)`.
+- **`agent_policies`:** Stores per-agent `budget_limit_usd`, `rate_limit_rpm`, `breaker_enabled`, `circuit_tripped`, `auto_downgrade`, `is_paused`, and `blocked_calls`.
+- **`reports`:** Stores generated Markdown autopsy briefs and recoverable waste totals per agent.
+
+---
+
+## Architecture Diagram
 
 End-to-end request lifecycle from agent SDKs through the four deterministic firewall gates to upstream dispatch, Neon `pgvector` persistence, and LangGraph auditing:
 
