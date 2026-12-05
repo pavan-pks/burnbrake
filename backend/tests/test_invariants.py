@@ -367,3 +367,56 @@ def test_demo_reset_isolates_live_runs_and_enforces_operator_key(fake_db, monkey
         assert auth.status_code == 200
         assert len(fake_db.calls) == 1
         assert fake_db.calls[0]["run_id"] == "live"
+
+
+def test_real_world_openai_passthrough_with_tools_and_downgrade(fake_db, monkeypatch):
+    captured = {}
+
+    async def fake_acompletion(**kwargs):
+        captured.update(kwargs)
+        return SimpleNamespace(
+            choices=[
+                SimpleNamespace(
+                    message=SimpleNamespace(
+                        content="",
+                        tool_calls=[
+                            {
+                                "id": "call_1",
+                                "type": "function",
+                                "function": {"name": "get_weather", "arguments": '{"city":"NYC"}'},
+                            }
+                        ],
+                    )
+                )
+            ],
+            usage=SimpleNamespace(prompt_tokens=20, completion_tokens=15),
+        )
+
+    monkeypatch.setattr(proxy_mod.litellm, "acompletion", fake_acompletion)
+    monkeypatch.setattr(proxy_mod, "get_embedding", lambda _text: [0.1] * 768)
+
+    fake_db.apply_fix_policy("real-agent")
+
+    with TestClient(main_mod.app) as client:
+        res = client.post(
+            "/proxy/v1/chat/completions",
+            headers={
+                "Authorization": "Bearer sk-real-openai-key",
+                "X-Agent-ID": "real-agent",
+            },
+            json={
+                "model": "gpt-4o",
+                "temperature": 0.2,
+                "tools": [{"type": "function", "function": {"name": "get_weather"}}],
+                "messages": [{"role": "user", "content": "Weather in NYC?"}],
+            },
+        )
+        assert res.status_code == 200
+        body = res.json()
+        assert body["object"] == "chat.completion"
+        assert body["model"] == "gpt-4o-mini"
+        assert body["choices"][0]["message"]["tool_calls"][0]["id"] == "call_1"
+        assert captured["api_key"] == "sk-real-openai-key"
+        assert captured["model"] == "gpt-4o-mini"
+        assert captured["tools"][0]["function"]["name"] == "get_weather"
+

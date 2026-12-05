@@ -1,13 +1,14 @@
+import json
 import threading
 import time
 import uuid
 from datetime import datetime, timezone
-from typing import Any, Awaitable, Callable, Optional
+from typing import Any, Awaitable, Callable, Optional, Union
 
 import litellm
 from fastapi import APIRouter, BackgroundTasks, Header
-from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field
+from fastapi.responses import JSONResponse, StreamingResponse
+from pydantic import BaseModel, ConfigDict, Field
 
 litellm.drop_params = True
 
@@ -26,7 +27,8 @@ from events import broker
 
 router = APIRouter()
 
-CHEAP_KEYWORDS = ("mini", "flash", "lite")
+CHEAP_KEYWORDS = ("mini", "flash", "lite", "haiku")
+DEMO_PLACEHOLDER_KEYS = {"", "demo", "burnbrake", "test", "sk-demo", "dummy", "none", "null"}
 
 
 class _ReservationTracker:
@@ -77,14 +79,23 @@ _reservations = _ReservationTracker()
 
 
 class ChatMessage(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
     role: str
-    content: str
+    content: Optional[Union[str, list[Any]]] = ""
 
 
 class ChatCompletionRequest(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
     model: str = "gpt-4o"
     messages: list[ChatMessage] = Field(default_factory=list)
     max_tokens: Optional[int] = None
+    temperature: Optional[float] = None
+    stream: bool = False
+    tools: Optional[list[Any]] = None
+    tool_choice: Optional[Any] = None
+    response_format: Optional[dict[str, Any]] = None
 
 
 def _is_cheap_model(model_name: str) -> bool:
@@ -99,10 +110,43 @@ def compute_simulated_cost(model_name: str, tokens_in: int, tokens_out: int) -> 
     return (tokens_in * 2.50 / 1_000_000.0) + (tokens_out * 10.00 / 1_000_000.0)
 
 
+def _extract_caller_api_key(authorization: Optional[str]) -> Optional[str]:
+    if not authorization:
+        return None
+    token = authorization.strip()
+    if token.lower().startswith("bearer "):
+        token = token[7:].strip()
+    if token.lower() in DEMO_PLACEHOLDER_KEYS:
+        return None
+    return token
+
+
+def _downgraded_model_for_key(requested_model: str, caller_api_key: Optional[str]) -> str:
+    if not caller_api_key:
+        return "gemini-3.5-flash-lite"
+    if caller_api_key.startswith("sk-ant-"):
+        return "claude-3-5-haiku-latest"
+    if caller_api_key.startswith("AIza"):
+        return "gemini/gemini-3.5-flash-lite"
+    return "gpt-4o-mini"
+
+
 def _extract_prompt_text(messages: list[ChatMessage]) -> str:
     if not messages:
         return ""
-    return "\n".join(f"{m.role}: {m.content}" for m in messages).strip()
+    parts: list[str] = []
+    for m in messages:
+        if isinstance(m.content, str):
+            text = m.content
+        elif isinstance(m.content, list):
+            text = " ".join(
+                str(item.get("text", "")) if isinstance(item, dict) else str(item)
+                for item in m.content
+            )
+        else:
+            text = ""
+        parts.append(f"{m.role}: {text}")
+    return "\n".join(parts).strip()
 
 
 def _log_blocked_call(
@@ -154,6 +198,7 @@ def _log_and_check_circuit(
     effective_model: str,
     requested_model: str,
     served_model: str,
+    pricing_simulated: bool,
     tokens_in: int,
     tokens_out: int,
     cost_usd: float,
@@ -177,7 +222,7 @@ def _log_and_check_circuit(
                 "model": effective_model,
                 "requested_model": requested_model,
                 "served_model": served_model,
-                "pricing_simulated": True,
+                "pricing_simulated": pricing_simulated,
                 "tokens_in": tokens_in,
                 "tokens_out": tokens_out,
                 "cost_usd": cost_usd,
@@ -199,27 +244,94 @@ def _log_and_check_circuit(
         pass
 
 
-async def _default_litellm_provider(
-    litellm_messages: list[dict[str, str]], max_tokens: Optional[int]
+def _build_litellm_kwargs(
+    body: ChatCompletionRequest,
+    effective_model: str,
+    caller_api_key: Optional[str],
+    stream: bool = False,
 ) -> dict[str, Any]:
-    completion_kwargs: dict[str, Any] = {
-        "model": "gemini/gemini-3.5-flash-lite",
-        "messages": litellm_messages,
+    messages = [m.model_dump(exclude_none=True) for m in body.messages]
+    if not messages:
+        messages = [{"role": "user", "content": "Hello"}]
+
+    target_model = effective_model if caller_api_key else "gemini/gemini-3.5-flash-lite"
+    kwargs: dict[str, Any] = {
+        "model": target_model,
+        "messages": messages,
         "num_retries": 1,
+        "stream": stream,
     }
-    if max_tokens is not None:
-        completion_kwargs["max_tokens"] = max_tokens
+    if caller_api_key:
+        kwargs["api_key"] = caller_api_key
+    if body.max_tokens is not None:
+        kwargs["max_tokens"] = body.max_tokens
+    if body.temperature is not None:
+        kwargs["temperature"] = body.temperature
+    if body.tools is not None:
+        kwargs["tools"] = body.tools
+    if body.tool_choice is not None:
+        kwargs["tool_choice"] = body.tool_choice
+    if body.response_format is not None:
+        kwargs["response_format"] = body.response_format
+    if stream:
+        kwargs["stream_options"] = {"include_usage": True}
+    return kwargs
+
+
+async def _default_litellm_provider(
+    litellm_messages: list[dict[str, Any]],
+    max_tokens: Optional[int],
+    body: Optional[ChatCompletionRequest] = None,
+    effective_model: str = "gemini/gemini-3.5-flash-lite",
+    caller_api_key: Optional[str] = None,
+) -> dict[str, Any]:
+    if body is not None:
+        completion_kwargs = _build_litellm_kwargs(body, effective_model, caller_api_key, stream=False)
+    else:
+        completion_kwargs = {
+            "model": effective_model if caller_api_key else "gemini/gemini-3.5-flash-lite",
+            "messages": litellm_messages,
+            "num_retries": 1,
+        }
+        if caller_api_key:
+            completion_kwargs["api_key"] = caller_api_key
+        if max_tokens is not None:
+            completion_kwargs["max_tokens"] = max_tokens
 
     response = await litellm.acompletion(**completion_kwargs)
+    message_payload: dict[str, Any] = {"role": "assistant", "content": ""}
     content = ""
     if getattr(response, "choices", None):
-        content = response.choices[0].message.content or ""
+        msg = response.choices[0].message
+        content = getattr(msg, "content", None) or ""
+        message_payload["content"] = content
+        tool_calls = getattr(msg, "tool_calls", None)
+        if tool_calls:
+            message_payload["tool_calls"] = [
+                tc.model_dump() if hasattr(tc, "model_dump") else tc
+                for tc in tool_calls
+            ]
+
     usage = getattr(response, "usage", None)
+    real_cost: Optional[float] = None
+    pricing_simulated = True
+    if caller_api_key:
+        try:
+            computed = litellm.completion_cost(completion_response=response)
+            if isinstance(computed, (int, float)) and computed > 0:
+                real_cost = float(computed)
+                pricing_simulated = False
+        except Exception:
+            pass
+
     return {
         "content": content,
+        "message": message_payload,
         "tokens_in": int(getattr(usage, "prompt_tokens", 0) or 0),
         "tokens_out": int(getattr(usage, "completion_tokens", 0) or 0),
-        "served_model": "gemini/gemini-3.5-flash-lite",
+        "served_model": completion_kwargs["model"],
+        "real_cost_usd": real_cost,
+        "pricing_simulated": pricing_simulated,
     }
 
 
@@ -232,13 +344,14 @@ async def evaluate_policy_and_dispatch(
     latency_override_ms: Optional[int] = None,
     background_tasks: Optional[BackgroundTasks] = None,
     provider_fn: Optional[
-        Callable[[list[dict[str, str]], Optional[int]], Awaitable[dict[str, Any]]]
+        Callable[[list[dict[str, Any]], Optional[int]], Awaitable[dict[str, Any]]]
     ] = None,
     embedding_override: Optional[list[float]] = None,
+    caller_api_key: Optional[str] = None,
 ) -> tuple[int, dict[str, Any], dict[str, Any]]:
     """
     Core gateway policy evaluator with pre-dispatch reservation and post-dispatch settlement.
-    Returns (status_code, response_json, outcome_meta).
+    Supports both demo/simulator mode and real-world OpenAI/Anthropic/Gemini passthrough.
     """
     prompt_text = _extract_prompt_text(body.messages)
     est_tokens_in = max(10, len(prompt_text.split()))
@@ -294,7 +407,11 @@ async def evaluate_policy_and_dispatch(
             )
 
         downgraded = bool(policy.get("auto_downgrade")) and not _is_cheap_model(body.model)
-        effective_model = "gemini-3.5-flash-lite" if policy.get("auto_downgrade") else body.model
+        effective_model = (
+            _downgraded_model_for_key(body.model, caller_api_key)
+            if downgraded
+            else body.model
+        )
         reserved_cost = compute_simulated_cost(effective_model, est_tokens_in, body.max_tokens or 256)
         budget_limit = float(policy.get("budget_limit_usd", 1.0))
         rate_limit_rpm = int(policy.get("rate_limit_rpm", 30))
@@ -312,17 +429,24 @@ async def evaluate_policy_and_dispatch(
             return _emit_block(reason, rejection)
         breaker_enabled = bool(policy.get("breaker_enabled", True))
     else:
-        # Workbench OFF: bypass all guardrails and bill at full frontier gpt-4o pricing
-        effective_model = "gpt-4o"
+        effective_model = body.model if caller_api_key else "gpt-4o"
 
-    litellm_messages = [{"role": m.role, "content": m.content} for m in body.messages]
+    litellm_messages = [m.model_dump(exclude_none=True) for m in body.messages]
     if not litellm_messages:
         litellm_messages = [{"role": "user", "content": "Hello"}]
 
-    dispatcher = provider_fn or _default_litellm_provider
     start_ns = time.perf_counter_ns()
     try:
-        provider_result = await dispatcher(litellm_messages, body.max_tokens)
+        if provider_fn is not None:
+            provider_result = await provider_fn(litellm_messages, body.max_tokens)
+        else:
+            provider_result = await _default_litellm_provider(
+                litellm_messages,
+                body.max_tokens,
+                body=body,
+                effective_model=effective_model,
+                caller_api_key=caller_api_key,
+            )
     finally:
         if guardrails_on and reserved_cost > 0:
             _reservations.release(agent_id, reserved_cost)
@@ -331,6 +455,10 @@ async def evaluate_policy_and_dispatch(
     latency_ms = int(latency_override_ms) if latency_override_ms is not None else measured_latency_ms
 
     assistant_content = str(provider_result.get("content") or "")
+    message_payload = provider_result.get("message") or {
+        "role": "assistant",
+        "content": assistant_content,
+    }
     tokens_in = int(provider_result.get("tokens_in") or 0)
     tokens_out = int(provider_result.get("tokens_out") or 0)
     if tokens_in == 0 and prompt_text:
@@ -339,12 +467,15 @@ async def evaluate_policy_and_dispatch(
         tokens_out = max(1, len(assistant_content.split()))
 
     served_model = str(provider_result.get("served_model") or "gemini/gemini-3.5-flash-lite")
+    pricing_simulated = bool(provider_result.get("pricing_simulated", True))
+    real_cost = provider_result.get("real_cost_usd")
+
     if guardrails_on:
-        cost_usd = compute_simulated_cost(effective_model, tokens_in, tokens_out)
-        unprotected_cost_usd = compute_simulated_cost("gpt-4o", tokens_in, tokens_out)
+        cost_usd = float(real_cost) if real_cost is not None else compute_simulated_cost(effective_model, tokens_in, tokens_out)
+        unprotected_cost_usd = max(cost_usd, compute_simulated_cost(body.model if caller_api_key else "gpt-4o", tokens_in, tokens_out))
         saved_usd = max(0.0, unprotected_cost_usd - cost_usd)
     else:
-        cost_usd = compute_simulated_cost("gpt-4o", tokens_in, tokens_out)
+        cost_usd = float(real_cost) if real_cost is not None else compute_simulated_cost("gpt-4o", tokens_in, tokens_out)
         unprotected_cost_usd = cost_usd
         saved_usd = 0.0
 
@@ -359,6 +490,7 @@ async def evaluate_policy_and_dispatch(
             effective_model=effective_model,
             requested_model=body.model,
             served_model=served_model,
+            pricing_simulated=pricing_simulated,
             tokens_in=tokens_in,
             tokens_out=tokens_out,
             cost_usd=round(cost_usd, 8),
@@ -379,6 +511,7 @@ async def evaluate_policy_and_dispatch(
             effective_model=effective_model,
             requested_model=body.model,
             served_model=served_model,
+            pricing_simulated=pricing_simulated,
             tokens_in=tokens_in,
             tokens_out=tokens_out,
             cost_usd=round(cost_usd, 8),
@@ -419,16 +552,20 @@ async def evaluate_policy_and_dispatch(
         200,
         {
             "id": f"chatcmpl-{uuid.uuid4().hex[:12]}",
-            "choices": [{"message": {"role": "assistant", "content": assistant_content}}],
+            "object": "chat.completion",
+            "created": int(time.time()),
+            "model": effective_model,
+            "choices": [{"index": 0, "message": message_payload, "finish_reason": "stop"}],
             "usage": {
                 "prompt_tokens": tokens_in,
                 "completion_tokens": tokens_out,
+                "total_tokens": tokens_in + tokens_out,
             },
             "burnbrake": {
                 "requested_model": body.model,
                 "served_model": served_model,
                 "effective_model": effective_model,
-                "pricing_simulated": True,
+                "pricing_simulated": pricing_simulated,
                 "downgraded": downgraded,
                 "workbench_enabled": guardrails_on,
             },
@@ -437,10 +574,141 @@ async def evaluate_policy_and_dispatch(
     )
 
 
+async def _stream_completion(
+    body: ChatCompletionRequest,
+    agent_id: str,
+    task_id: str,
+    run_id: str,
+    caller_api_key: Optional[str],
+    background_tasks: BackgroundTasks,
+):
+    """Handle stream=True OpenAI SSE passthrough while enforcing guardrails & logging."""
+    prompt_text = _extract_prompt_text(body.messages)
+    est_tokens_in = max(10, len(prompt_text.split()))
+    est_avoided_cost = max(0.0001, compute_simulated_cost("gpt-4o", est_tokens_in, 40))
+    guardrails_on = get_workbench_mode()
+    policy = get_policy(agent_id)
+    event_ts = datetime.now(timezone.utc).isoformat()
+
+    if guardrails_on:
+        if policy.get("is_paused"):
+            background_tasks.add_task(
+                _log_blocked_call, run_id, agent_id, task_id, prompt_text, body.model,
+                est_avoided_cost, est_avoided_cost, 14, None,
+            )
+            return JSONResponse(status_code=429, content={"error": "Agent service paused by operator"})
+        if policy.get("circuit_tripped") or policy.get("circuit_open"):
+            background_tasks.add_task(
+                _log_blocked_call, run_id, agent_id, task_id, prompt_text, body.model,
+                est_avoided_cost, est_avoided_cost, 14, None,
+            )
+            return JSONResponse(
+                status_code=429,
+                content={"error": "BurnBrake Circuit Breaker: Runaway loop halted for this agent."},
+            )
+        downgraded = bool(policy.get("auto_downgrade")) and not _is_cheap_model(body.model)
+        effective_model = _downgraded_model_for_key(body.model, caller_api_key) if downgraded else body.model
+        reserved_cost = compute_simulated_cost(effective_model, est_tokens_in, body.max_tokens or 256)
+        rejection = _reservations.try_reserve(
+            agent_id=agent_id,
+            current_db_spend=get_agent_spend(agent_id),
+            budget_limit=float(policy.get("budget_limit_usd", 1.0)),
+            current_db_rpm=count_calls_last_minute(agent_id),
+            rate_limit_rpm=int(policy.get("rate_limit_rpm", 30)),
+            reserved_cost=reserved_cost,
+        )
+        if rejection is not None:
+            background_tasks.add_task(
+                _log_blocked_call, run_id, agent_id, task_id, prompt_text, body.model,
+                est_avoided_cost, est_avoided_cost, 14, None,
+            )
+            return JSONResponse(status_code=429, content={"error": rejection})
+    else:
+        downgraded = False
+        effective_model = body.model if caller_api_key else "gpt-4o"
+        reserved_cost = 0.0
+
+    kwargs = _build_litellm_kwargs(body, effective_model, caller_api_key, stream=True)
+    served_model = kwargs["model"]
+
+    async def sse_gen():
+        chunks_text: list[str] = []
+        tokens_in = 0
+        tokens_out = 0
+        start_ns = time.perf_counter_ns()
+        try:
+            stream_resp = await litellm.acompletion(**kwargs)
+            async for chunk in stream_resp:
+                chunk_dict = chunk.model_dump() if hasattr(chunk, "model_dump") else dict(chunk)
+                choices = chunk_dict.get("choices") or []
+                if choices:
+                    delta = choices[0].get("delta") or {}
+                    if delta.get("content"):
+                        chunks_text.append(str(delta["content"]))
+                usage = chunk_dict.get("usage")
+                if usage:
+                    tokens_in = int(usage.get("prompt_tokens") or tokens_in)
+                    tokens_out = int(usage.get("completion_tokens") or tokens_out)
+                yield f"data: {json.dumps(chunk_dict)}\n\n"
+            yield "data: [DONE]\n\n"
+        finally:
+            if guardrails_on and reserved_cost > 0:
+                _reservations.release(agent_id, reserved_cost)
+            latency_ms = int((time.perf_counter_ns() - start_ns) / 1_000_000)
+            full_text = "".join(chunks_text)
+            t_in = tokens_in or max(1, len(prompt_text.split()))
+            t_out = tokens_out or max(1, len(full_text.split()))
+            cost_usd = compute_simulated_cost(effective_model, t_in, t_out)
+            unprotected_cost = (
+                max(cost_usd, compute_simulated_cost(body.model if caller_api_key else "gpt-4o", t_in, t_out))
+                if guardrails_on
+                else cost_usd
+            )
+            saved_usd = max(0.0, unprotected_cost - cost_usd) if guardrails_on else 0.0
+            _log_and_check_circuit(
+                run_id=run_id,
+                agent_id=agent_id,
+                task_id=task_id,
+                prompt_text=prompt_text,
+                response_text=full_text,
+                effective_model=effective_model,
+                requested_model=body.model,
+                served_model=served_model,
+                pricing_simulated=True,
+                tokens_in=t_in,
+                tokens_out=t_out,
+                cost_usd=round(cost_usd, 8),
+                unprotected_cost_usd=round(unprotected_cost, 8),
+                saved_usd=round(saved_usd, 8),
+                latency_ms=latency_ms,
+                breaker_enabled=bool(policy.get("breaker_enabled", True)) if guardrails_on else False,
+                timestamp=None,
+            )
+            broker.publish(
+                {
+                    "type": "downgraded" if downgraded else "call",
+                    "timestamp": event_ts,
+                    "agent_id": agent_id,
+                    "requested_model": body.model,
+                    "served_model": effective_model,
+                    "actual_cost_usd": round(cost_usd, 6),
+                    "unprotected_cost_usd": round(unprotected_cost, 6),
+                    "saved_usd": round(saved_usd, 6),
+                    "status": "downgraded" if downgraded else "allowed",
+                    "reason": f"Streamed via {served_model}",
+                    "log_line": f"STREAM — {agent_id} ({effective_model}) | ${cost_usd:.4f}",
+                    "workbench_enabled": guardrails_on,
+                }
+            )
+
+    return StreamingResponse(sse_gen(), media_type="text/event-stream")
+
+
 @router.post("/proxy/v1/chat/completions")
 async def proxy_chat_completions(
     body: ChatCompletionRequest,
     background_tasks: BackgroundTasks,
+    authorization: Optional[str] = Header(default=None, alias="Authorization"),
     x_agent_id: Optional[str] = Header(default="default-agent", alias="X-Agent-ID"),
     x_task_id: Optional[str] = Header(default="default-task", alias="X-Task-ID"),
     x_run_id: Optional[str] = Header(default="live", alias="X-Run-ID"),
@@ -450,6 +718,17 @@ async def proxy_chat_completions(
     agent_id = (x_agent_id or "default-agent").strip() or "default-agent"
     task_id = (x_task_id or "default-task").strip() or "default-task"
     run_id = (x_run_id or "live").strip() or "live"
+    caller_api_key = _extract_caller_api_key(authorization)
+
+    if body.stream:
+        return await _stream_completion(
+            body=body,
+            agent_id=agent_id,
+            task_id=task_id,
+            run_id=run_id,
+            caller_api_key=caller_api_key,
+            background_tasks=background_tasks,
+        )
 
     status_code, payload, _ = await evaluate_policy_and_dispatch(
         body=body,
@@ -459,6 +738,7 @@ async def proxy_chat_completions(
         timestamp=x_demo_timestamp,
         latency_override_ms=x_demo_latency_ms,
         background_tasks=background_tasks,
+        caller_api_key=caller_api_key,
     )
     if status_code != 200:
         return JSONResponse(status_code=status_code, content=payload)

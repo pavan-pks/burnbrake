@@ -1,7 +1,7 @@
 
 import { useState } from "react";
 import { IconAlert, IconArrowRight } from "@/components/icons";
-import { sendProxyPrompt, type ProxyResult } from "@/lib/api";
+import { API_BASE_URL, sendProxyPrompt, type ProxyResult } from "@/lib/api";
 
 const MODELS = ["gpt-4o", "gpt-4o-mini"] as const;
 type Model = (typeof MODELS)[number];
@@ -17,6 +17,7 @@ export default function CustomPromptBox() {
   const [prompt, setPrompt] = useState("");
   const [model, setModel] = useState<Model>("gpt-4o");
   const [response, setResponse] = useState<ResponseState>({ kind: "idle" });
+  const [showSdk, setShowSdk] = useState(false);
 
   const pending = response.kind === "pending";
 
@@ -130,6 +131,26 @@ export default function CustomPromptBox() {
           <p className="text-[14px] leading-[20px] text-muted">
             {response.message}
           </p>
+        )}
+      </div>
+
+      <div className="mt-4 border-t border-hairline pt-3">
+        <button
+          type="button"
+          onClick={() => setShowSdk((v) => !v)}
+          className="font-mono text-[12px] text-muted transition-colors hover:text-ink"
+        >
+          {showSdk ? "Hide" : "Connect"} Real Agent (OpenAI SDK / LangChain)
+        </button>
+        {showSdk && (
+          <pre className="mt-2 overflow-x-auto rounded-lg bg-paper p-3 font-mono text-[11px] leading-[18px] text-ink">
+{`from openai import OpenAI
+client = OpenAI(
+    base_url="${API_BASE_URL}/proxy/v1",
+    api_key="YOUR_PROVIDER_KEY",  # or "demo"
+    default_headers={"X-Agent-ID": "my-prod-agent"},
+)`}
+          </pre>
         )}
       </div>
     </section>
