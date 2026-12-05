@@ -3,6 +3,13 @@
 @tailwind utilities;
 
 @layer base {
+  /*
+   * Semantic tokens. Every surface, border and text colour in the app resolves
+   * through these six variables, so a theme is a palette swap and nothing more.
+   *
+   * `.dark` sets values on <html>, and `color-scheme` flips native widgets
+   * (scrollbars, number spinners, form controls) to match.
+   */
   :root {
     --paper: #fafafa;
     --surface: #ffffff;
@@ -10,7 +17,25 @@
     --ink: #181818;
     --muted: #6a6a6a;
     --signal: #d9381e;
+    color-scheme: light;
   }
+
+  .dark {
+    --paper: #0e0e10;
+    --surface: #161618;
+    --hairline: #2a2a2e;
+    --ink: #f4f4f5;
+    --muted: #a1a1a6;
+    /* Signal vermilion is lifted for dark ground: #D9381E loses contrast on
+       #0E0E10. Same hue, still the only accent in the UI. */
+    --signal: #ff5c3d;
+    color-scheme: dark;
+  }
+
+  /*
+   * Charts read colours from CSS variables, which SVG presentation attributes
+   * cannot resolve. Charts therefore take colours from these two props.
+   */
 
   html {
     background-color: var(--paper);
@@ -79,6 +104,35 @@
 .react-flow__edge-path {
   stroke: var(--ink);
   stroke-width: 1.5;
+}
+
+/* React Flow chrome inherits the active theme.
+   These must set React Flow's own --xy-* variables rather than the final
+   paint properties: the vendor stylesheet is bundled after globals.css, so
+   an equal-specificity rule on background/color would lose to it. */
+.react-flow {
+  --xy-controls-button-background-color: var(--surface);
+  --xy-controls-button-background-color-hover: var(--paper);
+  --xy-controls-button-color: var(--ink);
+  --xy-controls-button-color-hover: var(--ink);
+  --xy-controls-button-border-color: var(--hairline);
+  --xy-attribution-background-color: transparent;
+}
+
+.react-flow__controls {
+  box-shadow: none;
+}
+
+.react-flow__controls-button {
+  border-bottom: 1px solid var(--hairline);
+}
+
+.react-flow__controls-button:hover {
+  background: var(--paper);
+}
+
+.react-flow__controls-button svg {
+  fill: var(--ink);
 }
 
 .react-flow__handle {

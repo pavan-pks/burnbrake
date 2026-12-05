@@ -16,6 +16,7 @@ import {
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import { IconPlus } from "@/components/icons";
+import { useChartTheme } from "@/lib/chartTheme";
 import type { Agent } from "@/lib/api";
 
 export type AgentGraphProps = {
@@ -38,9 +39,6 @@ type StaticNodeData = {
 
 type FlowNode = Node<AgentNodeData, "agent"> | Node<StaticNodeData, "static">;
 
-const INK = "#181818";
-const HAIRLINE = "#E5E5E5";
-const SIGNAL = "#D9381E";
 
 function overBudget(agent: Agent): boolean {
   return agent.budget_cap_usd > 0 && agent.spend_usd >= agent.budget_cap_usd;
@@ -132,6 +130,7 @@ function Canvas({
   panelOpen,
 }: AgentGraphProps & { panelOpen: boolean }) {
   const { fitView } = useReactFlow();
+  const theme = useChartTheme();
 
   const nodes = useMemo<FlowNode[]>(() => {
     const gateway: FlowNode = {
@@ -184,7 +183,7 @@ function Canvas({
       type: "smoothstep",
       animated: false,
       style: {
-        stroke: isAlarming(agent) ? SIGNAL : INK,
+        stroke: isAlarming(agent) ? theme.signal : theme.ink,
         strokeWidth: 1.5,
         opacity: agent.agent_id === selectedAgentId ? 1 : 0.35,
       },
@@ -197,10 +196,10 @@ function Canvas({
         source: "gateway",
         target: "models",
         type: "smoothstep",
-        style: { stroke: INK, strokeWidth: 1.5 },
+        style: { stroke: theme.ink, strokeWidth: 1.5 },
       },
     ];
-  }, [agents, selectedAgentId]);
+  }, [agents, selectedAgentId, theme.ink, theme.signal]);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -232,7 +231,7 @@ function Canvas({
       preventScrolling={false}
       proOptions={{ hideAttribution: true }}
     >
-      <Background color={HAIRLINE} gap={24} size={1} />
+      <Background color={theme.hairline} gap={24} size={1} />
       <Controls
         showInteractive={false}
         position="bottom-left"

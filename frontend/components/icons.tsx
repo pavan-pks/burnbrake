@@ -72,6 +72,30 @@ export function IconPlus({ color = "currentColor", ...props }: IconProps) {
   );
 }
 
+export function IconSun({ color = "currentColor", ...props }: IconProps) {
+  return (
+    <Frame color={color} {...props}>
+      <path d="M9 6.25A2.75 2.75 0 1 0 9 11.75A2.75 2.75 0 1 0 9 6.25Z" />
+      <path d="M9 1.25V2.75" />
+      <path d="M9 15.25V16.75" />
+      <path d="M1.25 9H2.75" />
+      <path d="M15.25 9H16.75" />
+      <path d="M3.5 3.5L4.5 4.5" />
+      <path d="M13.5 13.5L14.5 14.5" />
+      <path d="M14.5 3.5L13.5 4.5" />
+      <path d="M4.5 13.5L3.5 14.5" />
+    </Frame>
+  );
+}
+
+export function IconMoon({ color = "currentColor", ...props }: IconProps) {
+  return (
+    <Frame color={color} {...props}>
+      <path d="M14.75 10.5A6 6 0 0 1 7.5 3.25A6.5 6.5 0 1 0 14.75 10.5Z" />
+    </Frame>
+  );
+}
+
 export function IconCheck({ color = "currentColor", ...props }: IconProps) {
   return (
     <Frame color={color} {...props}>

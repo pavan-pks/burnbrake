@@ -323,6 +323,7 @@ export async function getMetrics(): Promise<MetricsResponse> {
 }
 
 export async function getCalls(limit = 30): Promise<CallRecord[]> {
+  // The backend clamps limit to <= 200.
   const payload = await request<unknown>(`/api/calls?limit=${limit}`);
   return asArray(payload).map(normalizeCall);
 }
@@ -595,4 +596,249 @@ export async function saveAgentPolicy(
     status: asString(record.status, "saved"),
     agent_id: asString(record.agent_id, agentId),
   };
+}
+
+/* -------------------------------------------------------------------------- */
+/* Analytics                                                                  */
+/* -------------------------------------------------------------------------- */
+
+/** One point on the cumulative burn / prevented-spend time series. */
+export type TelemetryPoint = {
+  /** ISO timestamp of the call that closed this bucket. */
+  t: string;
+  /** Running total of real spend up to and including this call. */
+  burn_usd: number;
+  /** Running total of money BurnBrake prevented, or null when unavailable. */
+  prevented_usd: number | null;
+  calls: number;
+};
+
+export type ModelTier = {
+  model: string;
+  calls: number;
+  tokens: number;
+  spend_usd: number;
+  share_calls: number;
+  share_tokens: number;
+};
+
+export type AgentBudgetRow = {
+  agent_id: string;
+  spend_usd: number;
+  calls: number;
+  /** 0 when the backend exposes no cap for this agent. */
+  cap_usd: number;
+};
+
+export type Analytics = {
+  total_burn_usd: number;
+  prevented_usd: number | null;
+  savings_rate_pct: number | null;
+  total_tokens: number;
+  avg_latency_ms: number;
+  series: TelemetryPoint[];
+  tiers: ModelTier[];
+  by_agent: AgentBudgetRow[];
+  /** Per-agent caps, when the `agents` endpoint supplies them. */
+  caps: Record<string, number>;
+};
+
+export type AnalyticsPayload = {
+  total_burn_usd: number;
+  prevented_usd: number | null;
+  savings_rate_pct: number | null;
+  total_tokens: number;
+  avg_latency_ms: number;
+  series: TelemetryPoint[];
+  tiers: ModelTier[];
+  by_agent: AgentBudgetRow[];
+};
+
+function isCheapTier(model: string): boolean {
+  const m = model.toLowerCase();
+  return m.includes("mini") || m.includes("flash") || m.includes("lite");
+}
+
+function normalizeTier(payload: unknown): ModelTier {
+  const record = asRecord(payload);
+  return {
+    model: asString(record.model, "unknown-model"),
+    calls: asNumber(record.calls),
+    tokens: asNumber(record.tokens),
+    spend_usd: asNumber(record.spend_usd),
+    share_calls: asNumber(record.share_calls),
+    share_tokens: asNumber(record.share_tokens),
+  };
+}
+
+function normalizeSeriesPoint(payload: unknown): TelemetryPoint {
+  const record = asRecord(payload);
+  return {
+    t: asString(record.t),
+    burn_usd: asNumber(record.burn_usd),
+    prevented_usd:
+      record.prevented_usd === null || record.prevented_usd === undefined
+        ? null
+        : asNumber(record.prevented_usd),
+    calls: asNumber(record.calls),
+  };
+}
+
+/**
+ * Builds the whole analytics payload from endpoints that actually exist.
+ *
+ * `GET /api/analytics` is not implemented on the backend, so every figure here
+ * is derived from `/api/metrics` + `/api/calls` rather than guessed:
+ *
+ * - total burn, tokens and latency: summed/mean over the returned calls
+ * - cumulative series: a running total over the same rows, oldest first
+ * - model tiers: grouped by model name, split by price tier
+ * - agent spend vs cap: spend is real, cap comes from `/api/agents` if present
+ *
+ * Prevented spend is the one figure that cannot be derived, because doing so
+ * would require replaying calls that were never made. It is returned as `null`
+ * so the UI can say "unavailable" instead of showing a fabricated number.
+ */
+export async function deriveAnalytics(calls: CallRecord[]): Promise<Analytics> {
+  const ordered = [...calls].sort(
+    (a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime(),
+  );
+
+  let totalTokens = 0;
+  let latencySum = 0;
+  let latencyCount = 0;
+
+  const byAgent = new Map<string, AgentBudgetRow>();
+  const byTier = new Map<string, ModelTier>();
+
+  let running = 0;
+  const series: TelemetryPoint[] = ordered.map((call, index) => {
+    const tokens = call.tokens_in + call.tokens_out;
+    totalTokens += tokens;
+    if (call.latency_ms > 0) {
+      latencySum += call.latency_ms;
+      latencyCount += 1;
+    }
+    running += call.cost_usd;
+
+    const agent = byAgent.get(call.agent_id) ?? {
+      agent_id: call.agent_id,
+      spend_usd: 0,
+      calls: 0,
+      cap_usd: 0,
+    };
+    agent.spend_usd += call.cost_usd;
+    agent.calls += 1;
+    byAgent.set(call.agent_id, agent);
+
+    const tier = byTier.get(call.model) ?? {
+      model: call.model,
+      calls: 0,
+      tokens: 0,
+      spend_usd: 0,
+      share_calls: 0,
+      share_tokens: 0,
+    };
+    tier.calls += 1;
+    tier.tokens += tokens;
+    tier.spend_usd += call.cost_usd;
+    byTier.set(call.model, tier);
+
+    return {
+      t: call.timestamp,
+      burn_usd: Number(running.toFixed(6)),
+      prevented_usd: null,
+      calls: index + 1,
+    };
+  });
+
+  const totalCalls = ordered.length;
+  const tiers = Array.from(byTier.values())
+    .map((tier) => ({
+      ...tier,
+      share_calls: totalCalls > 0 ? (tier.calls / totalCalls) * 100 : 0,
+      share_tokens: totalTokens > 0 ? (tier.tokens / totalTokens) * 100 : 0,
+    }))
+    .sort((a, b) => b.tokens - a.tokens);
+
+  const caps = await loadCaps();
+
+  return {
+    total_burn_usd: Number(running.toFixed(6)),
+    prevented_usd: null,
+    savings_rate_pct: null,
+    total_tokens: totalTokens,
+    avg_latency_ms: latencyCount > 0 ? latencySum / latencyCount : 0,
+    series,
+    tiers,
+    by_agent: Array.from(byAgent.values()).map((row) => ({
+      ...row,
+      cap_usd: caps[row.agent_id] ?? 0,
+    })),
+    caps,
+  };
+}
+
+/** Per-agent budget caps, if the gateway endpoint supplies them. */
+async function loadCaps(): Promise<Record<string, number>> {
+  try {
+    const registry = await getAgentRegistry();
+    return registry.reduce<Record<string, number>>((acc, agent) => {
+      if (agent.budget_cap_usd > 0) acc[agent.agent_id] = agent.budget_cap_usd;
+      return acc;
+    }, {});
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * Prefers a real analytics endpoint and falls back to derivation.
+ * When `/api/analytics` ships, its numbers win with no UI change.
+ */
+export async function getAnalytics(calls?: CallRecord[]): Promise<Analytics> {
+  const source = calls ?? (await getCalls(200));
+  try {
+    const payload = await request<unknown>("/api/analytics");
+    const record = asRecord(payload);
+    const derived = await deriveAnalytics(source);
+    return {
+      ...derived,
+      total_burn_usd: asNumber(record.total_burn_usd, derived.total_burn_usd),
+      prevented_usd:
+        record.prevented_usd === undefined || record.prevented_usd === null
+          ? derived.prevented_usd
+          : asNumber(record.prevented_usd),
+      savings_rate_pct:
+        record.savings_rate_pct === undefined || record.savings_rate_pct === null
+          ? derived.savings_rate_pct
+          : asNumber(record.savings_rate_pct),
+      total_tokens: asNumber(record.total_tokens, derived.total_tokens),
+      avg_latency_ms: asNumber(record.avg_latency_ms, derived.avg_latency_ms),
+      series: asArray(record.series).length
+        ? asArray(record.series).map(normalizeSeriesPoint)
+        : derived.series,
+      tiers: asArray(record.tiers).length
+        ? asArray(record.tiers).map(normalizeTier)
+        : derived.tiers,
+    };
+  } catch {
+    return deriveAnalytics(source);
+  }
+}
+
+/** Cheap vs premium tier split, for the model breakdown strip. */
+export function tierSplit(tiers: ModelTier[]): {
+  premium: { calls: number; tokens: number; models: string[] };
+  cheap: { calls: number; tokens: number; models: string[] };
+} {
+  const premium = { calls: 0, tokens: 0, models: [] as string[] };
+  const cheap = { calls: 0, tokens: 0, models: [] as string[] };
+  for (const tier of tiers) {
+    const bucket = isCheapTier(tier.model) ? cheap : premium;
+    bucket.calls += tier.calls;
+    bucket.tokens += tier.tokens;
+    bucket.models.push(tier.model);
+  }
+  return { premium, cheap };
 }

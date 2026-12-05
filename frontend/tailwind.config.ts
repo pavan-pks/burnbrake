@@ -1,16 +1,17 @@
 import type { Config } from "tailwindcss";
 
 const config: Config = {
-  content: ["./app/**/*.{ts,tsx}", "./components/**/*.{ts,tsx}"],
+  darkMode: "class",
+  content: ["./app/**/*.{ts,tsx}", "./components/**/*.{ts,tsx}", "./lib/**/*.{ts,tsx}"],
   theme: {
     extend: {
       colors: {
-        paper: "#FAFAFA",
-        surface: "#FFFFFF",
-        hairline: "#E5E5E5",
-        ink: "#181818",
-        muted: "#6A6A6A",
-        signal: "#D9381E",
+        paper: "var(--paper)",
+        surface: "var(--surface)",
+        hairline: "var(--hairline)",
+        ink: "var(--ink)",
+        muted: "var(--muted)",
+        signal: "var(--signal)",
       },
       fontFamily: {
         sans: ["var(--font-geist-sans)", "system-ui", "sans-serif"],
@@ -20,7 +21,7 @@ const config: Config = {
         grid: "4px",
       },
       maxWidth: {
-        page: "1120px",
+        page: "1760px",
       },
       borderRadius: {
         card: "16px",
