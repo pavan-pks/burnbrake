@@ -1,0 +1,227 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    --paper: #fafafa;
+    --surface: #ffffff;
+    --hairline: #e5e5e5;
+    --ink: #181818;
+    --muted: #6a6a6a;
+    --signal: #d9381e;
+  }
+
+  html {
+    background-color: var(--paper);
+    color: var(--ink);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+  }
+
+  body {
+    background-color: var(--paper);
+    color: var(--ink);
+    min-height: 100vh;
+  }
+
+  ::selection {
+    background-color: rgba(217, 56, 30, 0.14);
+    color: var(--ink);
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--signal);
+    outline-offset: 2px;
+    border-radius: 4px;
+  }
+
+  input,
+  button,
+  textarea,
+  select {
+    font: inherit;
+  }
+
+  button:disabled {
+    cursor: not-allowed;
+  }
+}
+
+@layer utilities {
+  .reveal {
+    opacity: 0;
+    transition: opacity 160ms ease;
+  }
+
+  .reveal-trigger:hover .reveal,
+  .reveal-trigger:focus-within .reveal,
+  .reveal-trigger:focus .reveal {
+    opacity: 1;
+  }
+
+  .numeric {
+    font-variant-numeric: tabular-nums;
+    font-feature-settings: "tnum" 1;
+  }
+
+  .hairline {
+    border-color: var(--hairline);
+  }
+}
+
+/* React Flow: monochrome, quiet edges. */
+.react-flow__attribution {
+  display: none;
+}
+
+.react-flow__edge-path {
+  stroke: var(--ink);
+  stroke-width: 1.5;
+}
+
+.react-flow__handle {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.react-flow__node {
+  cursor: default;
+}
+
+/* Markdown report typography: Swiss grid, 4px rhythm. */
+.report-markdown {
+  color: var(--ink);
+  font-size: 16px;
+  line-height: 24px;
+}
+
+.report-markdown > * + * {
+  margin-top: 24px;
+}
+
+.report-markdown > h1 + *,
+.report-markdown > h2 + *,
+.report-markdown > h3 + *,
+.report-markdown > h4 + * {
+  margin-top: 8px;
+}
+
+.report-markdown h1,
+.report-markdown h2,
+.report-markdown h3,
+.report-markdown h4 {
+  color: var(--ink);
+  font-size: 18px;
+  line-height: 24px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  margin-top: 40px;
+}
+
+.report-markdown h1 {
+  margin-top: 0;
+}
+
+.report-markdown p {
+  margin-top: 24px;
+}
+
+.report-markdown ul,
+.report-markdown ol {
+  margin-top: 24px;
+  padding-left: 24px;
+}
+
+.report-markdown ul {
+  list-style-type: disc;
+}
+
+.report-markdown ol {
+  list-style-type: decimal;
+}
+
+.report-markdown li + li {
+  margin-top: 8px;
+}
+
+.report-markdown strong {
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.report-markdown em {
+  color: var(--muted);
+}
+
+.report-markdown a {
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-thickness: 1px;
+  text-decoration-color: var(--hairline);
+}
+
+.report-markdown hr {
+  border: 0;
+  border-top: 1px solid var(--hairline);
+  margin-top: 32px;
+  margin-bottom: 32px;
+}
+
+.report-markdown table {
+  width: 100%;
+  border-collapse: collapse;
+  margin-top: 24px;
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.report-markdown th {
+  text-align: left;
+  font-weight: 600;
+  color: var(--ink);
+  padding: 8px 12px 8px 0;
+  border-bottom: 1px solid var(--hairline);
+}
+
+.report-markdown td {
+  color: var(--muted);
+  padding: 12px 12px 12px 0;
+  border-bottom: 1px solid var(--hairline);
+  vertical-align: top;
+}
+
+.report-markdown code {
+  font-family: var(--font-geist-mono), ui-monospace, monospace;
+  font-size: 14px;
+  background-color: var(--paper);
+  border: 1px solid var(--hairline);
+  border-radius: 4px;
+  padding: 0 4px;
+}
+
+.report-markdown pre {
+  background-color: var(--paper);
+  border: 1px solid var(--hairline);
+  border-radius: 8px;
+  padding: 16px;
+  overflow-x: auto;
+}
+
+.report-markdown pre code {
+  background: transparent;
+  border: 0;
+  padding: 0;
+}
+
+.report-markdown blockquote {
+  border-left: 1px solid var(--hairline);
+  padding-left: 16px;
+  color: var(--muted);
+}
+
+.report-markdown > :first-child {
+  margin-top: 0;
+}
