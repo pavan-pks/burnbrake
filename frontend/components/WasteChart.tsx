@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { useChartTheme } from "@/lib/chartTheme";
 import {
   Bar,
   BarChart,
@@ -31,15 +32,19 @@ export default function WasteChart({
   className,
 }: WasteChartProps) {
   const [mounted, setMounted] = useState(false);
+  const theme = useChartTheme();
 
   useEffect(() => {
     setMounted(true);
   }, []);
 
-  const data: WasteDatum[] = [
-    { label: "Loop Waste", value: loopWasteUsd, color: "#181818" },
-    { label: "Model Overspend", value: overspendUsd, color: "#D9381E" },
-  ];
+  const data: WasteDatum[] = useMemo(
+    () => [
+      { label: "Loop Waste", value: loopWasteUsd, color: theme.ink },
+      { label: "Model Overspend", value: overspendUsd, color: theme.signal },
+    ],
+    [loopWasteUsd, overspendUsd, theme.ink, theme.signal],
+  );
 
   const hasWaste = loopWasteUsd > 0 || overspendUsd > 0;
 
@@ -71,37 +76,27 @@ export default function WasteChart({
               margin={{ top: 32, right: 8, bottom: 0, left: 0 }}
               barCategoryGap="24%"
             >
-              <CartesianGrid vertical={false} stroke="#E5E5E5" />
+              <CartesianGrid vertical={false} stroke={theme.hairline} />
               <XAxis
                 dataKey="label"
                 axisLine={false}
                 tickLine={false}
                 tickMargin={12}
                 interval={0}
-                tick={{ fill: "#6A6A6A", fontSize: 14 }}
+                tick={theme.axis}
               />
               <YAxis
                 axisLine={false}
                 tickLine={false}
                 tickMargin={12}
                 width={64}
-                tick={{
-                  fill: "#6A6A6A",
-                  fontSize: 14,
-                  fontFamily: "var(--font-geist-mono)",
-                }}
+                tick={theme.axis}
                 tickFormatter={(value: number) => `$${value.toFixed(2)}`}
               />
               <Tooltip
-                cursor={{ fill: "#FAFAFA" }}
-                contentStyle={{
-                  borderRadius: 8,
-                  border: "1px solid #E5E5E5",
-                  background: "#FFFFFF",
-                  boxShadow: "none",
-                  padding: "8px 12px",
-                  fontSize: 14,
-                }}
+                cursor={{ fill: theme.paper }}
+                contentStyle={theme.tooltip.contentStyle}
+                labelStyle={theme.tooltip.labelStyle}
                 formatter={(value) => [`$${Number(value).toFixed(4)}`, "Waste"]}
               />
               <Bar
@@ -114,7 +109,7 @@ export default function WasteChart({
                   dataKey="value"
                   position="top"
                   offset={12}
-                  fill="#181818"
+                  fill={theme.ink}
                   fontSize={14}
                   fontFamily="var(--font-geist-mono)"
                   formatter={(value: unknown) => `$${Number(value).toFixed(2)}`}

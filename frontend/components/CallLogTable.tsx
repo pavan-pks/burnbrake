@@ -51,9 +51,9 @@ export default function CallLogTable({ calls }: CallLogTableProps) {
           No calls intercepted yet.
         </p>
       ) : (
-        <div className="mt-6 w-full max-w-full overflow-x-auto [contain:paint]">
+        <div className="mt-6 max-h-[880px] w-full max-w-full overflow-auto [contain:paint]">
           <table className="w-full min-w-[840px] table-fixed border-collapse text-left">
-            <thead>
+            <thead className="sticky top-0 z-10 bg-paper">
               <tr>
                 {COLUMNS.map((column) => (
                   <th
