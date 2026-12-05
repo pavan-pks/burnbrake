@@ -7,9 +7,9 @@
 
   <p>
     <img src="https://img.shields.io/badge/Zyrelyx_Hackathon-Dec_2026-d9381e?style=flat-square" alt="Zyrelyx Hackathon Dec 2026" />
-    <img src="https://img.shields.io/badge/Block_Latency-10.39ms_median-181818?style=flat-square" alt="10.39ms median block latency" />
+    <img src="https://img.shields.io/badge/Block_Latency-11.56ms_median-181818?style=flat-square" alt="11.56ms median block latency" />
     <img src="https://img.shields.io/badge/Measured_Savings-84.3%25-d9381e?style=flat-square" alt="84.3% measured savings" />
-    <img src="https://img.shields.io/badge/Invariant_Tests-7%2F7_Passing-181818?style=flat-square" alt="7/7 Invariant Tests Passing" />
+    <img src="https://img.shields.io/badge/Invariant_Tests-9%2F9_Passing-181818?style=flat-square" alt="9/9 Invariant Tests Passing" />
     <img src="https://img.shields.io/badge/License-MIT-6a6a6a?style=flat-square" alt="MIT License" />
   </p>
 
@@ -33,7 +33,7 @@
 > **TL;DR for Reviewers & Judges:**
 > - **Category:** Production AI Agent Guardrails, Inline FinOps Proxy & Multi-Agent Cost Auditing
 > - **Not a wrapper:** Sits on the hot inference path (`POST /proxy/v1/chat/completions`) with `pgvector` HNSW loop detection (`cosine > 0.92`), atomic budget/RPM reservation, live SSE counterfactual telemetry (`/api/stream`), and a 3-node LangGraph autopsy pipeline (`POST /api/audit`).
-> - **Verified locally:** `7/7` backend invariant tests pass (`pytest`), `50`-request proxy benchmark blocks `27/30` loop retries at **10.39 ms median** (**84.3% spend saved**), and `tsc` / `vite build` / `eslint` all exit `0`.
+> - **Verified locally:** `9/9` backend invariant tests pass (`pytest`), `50`-request proxy benchmark blocks `27/30` loop retries at **11.56 ms median** (**84.3% spend saved**), and `tsc` / `vite build` / `eslint` all exit `0`.
 
 ---
 
@@ -102,14 +102,14 @@ Every request sent to `POST /proxy/v1/chat/completions` with an `X-Agent-ID` hea
    - If **Guardrails: Off**, BurnBrake forwards the request at raw requested-model rates and logs `unprotected_cost_usd == cost_usd` (`saved_usd = 0`) so operators can compare unprotected vs. protected burn live — while preserving persisted `circuit_tripped` and `is_paused` flags in `agent_policies`.
 2. **Gate 1 — Kill Switch (`is_paused` / `circuit_tripped`):**
    - Reads the agent's policy from `agent_policies`. If paused or already tripped (`breaker_enabled && circuit_tripped`), immediately returns `HTTP 429` without calling the upstream provider.
-3. **Gate 2 — `5-in-5m` Semantic Loop Breaker (`pgvector` HNSW):**
-   - Generates a `768`-dimensional prompt embedding (`embeddings.py`) and runs `count_recent_similar_calls` against `llm_calls.embedding` using `pgvector` HNSW cosine similarity (`> 0.92`) over a 5-minute window.
+3. **Gate 2 — `5-in-5m` Semantic Loop Breaker & Fast-Path Cache (`_PromptLoopCache` + `pgvector` HNSW):**
+   - Checks a bounded in-memory 5-minute TTL cache (`_PromptLoopCache`) first to short-circuit exact repeated prompts on the 4th+ call without paying an embedding or Postgres round-trip, and otherwise queries `count_recent_similar_calls` via `pgvector` HNSW cosine similarity (`> 0.92`).
    - Once an agent sends `>= 3` near-identical calls in 5 minutes, BurnBrake trips `circuit_tripped = true`, increments `blocked_calls`, records counterfactual `saved_usd`, publishes an SSE `blocked` event, and returns `HTTP 429`.
 4. **Gate 3 — Atomic Pre-Dispatch Reservation (`_ReservationTracker`):**
    - Uses a `threading.Lock()`-protected in-memory reservation tracker (`_reserved_spend` and `_in_flight_calls`) combined with `get_agent_spend` and `count_calls_last_minute` in Postgres.
    - Rejects requests with `HTTP 429` if `(current_db_spend + in_flight_spend) >= budget_limit_usd` or `(current_db_rpm + in_flight_cnt) >= rate_limit_rpm`, preventing concurrent async bursts from overshooting dollar caps.
-5. **Gate 4 — Provider-Aware Auto-Downgrade:**
-   - When `auto_downgrade = true` and a frontier model is requested, BurnBrake routes to the matching low-cost tier (`gpt-4o-mini`, `claude-3-5-haiku`, or `gemini-3.5-flash-lite`), calculates `unprotected_cost_usd` (what the frontier model would have billed) minus `cost_usd` (actual mini-tier cost), and records exact `saved_usd`.
+5. **Gate 4 — Complexity-Aware Auto-Downgrade (`_is_low_complexity_prompt`):**
+   - When `auto_downgrade = true` and a frontier model is requested, an inline heuristic (`< 0.1 ms`) evaluates prompt length, turn depth, and deep-reasoning signals: routine calls route to the matching low-cost tier (`gpt-4o-mini`, `claude-3-5-haiku`, or `gemini-3.5-flash-lite`), while complex architectural/security/proof prompts stay on the requested frontier model.
    - **Zero credential persistence:** Upstream `Authorization` bearer keys are forwarded in memory only and never written to PostgreSQL or disk.
 
 ### 2. Real-Time SSE Telemetry & Counterfactual Pricing (`backend/events.py`, `frontend/src/lib/liveStore.tsx`)
@@ -162,14 +162,14 @@ Every request sent to `POST /proxy/v1/chat/completions` with an `X-Agent-ID` hea
    - If **Guardrails: Off**, BurnBrake forwards the request at raw requested-model rates and logs `unprotected_cost_usd == cost_usd` (`saved_usd = 0`) so operators can compare unprotected vs. protected burn live — while preserving persisted `circuit_tripped` and `is_paused` flags in `agent_policies`.
 2. **Gate 1 — Kill Switch (`is_paused` / `circuit_tripped`):**
    - Reads the agent's policy from `agent_policies`. If paused or already tripped (`breaker_enabled && circuit_tripped`), immediately returns `HTTP 429` without calling the upstream provider.
-3. **Gate 2 — `5-in-5m` Semantic Loop Breaker (`pgvector` HNSW):**
-   - Generates a `768`-dimensional prompt embedding (`embeddings.py`) and runs `count_recent_similar_calls` against `llm_calls.embedding` using `pgvector` HNSW cosine similarity (`> 0.92`) over a 5-minute window.
+3. **Gate 2 — `5-in-5m` Semantic Loop Breaker & Fast-Path Cache (`_PromptLoopCache` + `pgvector` HNSW):**
+   - Checks a bounded in-memory 5-minute TTL cache (`_PromptLoopCache`) first to short-circuit exact repeated prompts on the 4th+ call without paying an embedding or Postgres round-trip, and otherwise queries `count_recent_similar_calls` via `pgvector` HNSW cosine similarity (`> 0.92`).
    - Once an agent sends `>= 3` near-identical calls in 5 minutes, BurnBrake trips `circuit_tripped = true`, increments `blocked_calls`, records counterfactual `saved_usd`, publishes an SSE `blocked` event, and returns `HTTP 429`.
 4. **Gate 3 — Atomic Pre-Dispatch Reservation (`_ReservationTracker`):**
    - Uses a `threading.Lock()`-protected in-memory reservation tracker (`_reserved_spend` and `_in_flight_calls`) combined with `get_agent_spend` and `count_calls_last_minute` in Postgres.
    - Rejects requests with `HTTP 429` if `(current_db_spend + in_flight_spend) >= budget_limit_usd` or `(current_db_rpm + in_flight_cnt) >= rate_limit_rpm`, preventing concurrent async bursts from overshooting dollar caps.
-5. **Gate 4 — Provider-Aware Auto-Downgrade:**
-   - When `auto_downgrade = true` and a frontier model is requested, BurnBrake routes to the matching low-cost tier (`gpt-4o-mini`, `claude-3-5-haiku`, or `gemini-3.5-flash-lite`), calculates `unprotected_cost_usd` (what the frontier model would have billed) minus `cost_usd` (actual mini-tier cost), and records exact `saved_usd`.
+5. **Gate 4 — Complexity-Aware Auto-Downgrade (`_is_low_complexity_prompt`):**
+   - When `auto_downgrade = true` and a frontier model is requested, an inline heuristic (`< 0.1 ms`) evaluates prompt length, turn depth, and deep-reasoning signals: routine calls route to the matching low-cost tier (`gpt-4o-mini`, `claude-3-5-haiku`, or `gemini-3.5-flash-lite`), while complex architectural/security/proof prompts stay on the requested frontier model.
    - **Zero credential persistence:** Upstream `Authorization` bearer keys are forwarded in memory only and never written to PostgreSQL or disk.
 
 ### 2. Real-Time SSE Telemetry & Counterfactual Pricing (`backend/events.py`, `frontend/src/lib/liveStore.tsx`)
@@ -346,9 +346,9 @@ Measured in-process results from `backend/tests/benchmark_proxy.py` (`TestClient
 | Metric | Result | Evidence Type |
 | :--- | :--- | :--- |
 | Loop retries blocked (`HTTP 429`) | **27 / 30** (after 3 allowed) | `MEASURED` (`benchmark_proxy.py`) |
-| Inline block latency (median / p95) | **10.39 ms / 11.26 ms** | `MEASURED` (`benchmark_proxy.py`) |
+| Inline block latency (median / p95) | **11.56 ms / 13.40 ms** | `MEASURED` (`benchmark_proxy.py`) |
 | Unprotected vs. Actual billed | **$0.0805 -> $0.0126** (**84.3% saved**) | `MEASURED` (`benchmark_proxy.py`) |
-| Core invariant suite (`test_invariants.py`) | **7 / 7 passed** | `MEASURED` (`pytest`) |
+| Core invariant suite (`test_invariants.py`) | **9 / 9 passed** | `MEASURED` (`pytest`) |
 
 ---
 

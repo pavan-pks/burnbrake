@@ -78,6 +78,38 @@ class _ReservationTracker:
 _reservations = _ReservationTracker()
 
 
+class _PromptLoopCache:
+    """Bounded in-memory 5-minute exact-prompt loop fast-path cache."""
+
+    def __init__(self, ttl_seconds: float = 300.0, max_entries: int = 512) -> None:
+        self._lock = threading.Lock()
+        self._ttl = ttl_seconds
+        self._max_entries = max_entries
+        self._hits: dict[tuple[str, str, str], list[float]] = {}
+
+    def record_and_is_repeat_block(self, run_id: str, agent_id: str, prompt_text: str) -> bool:
+        normalized = " ".join(prompt_text.split()).lower()[:500]
+        if not normalized:
+            return False
+        now = time.monotonic()
+        cutoff = now - self._ttl
+        key = (run_id, agent_id, normalized)
+        with self._lock:
+            if len(self._hits) >= self._max_entries:
+                self._hits.clear()
+            stamps = [t for t in self._hits.get(key, []) if t >= cutoff]
+            stamps.append(now)
+            self._hits[key] = stamps
+            return len(stamps) >= 4
+
+    def clear(self) -> None:
+        with self._lock:
+            self._hits.clear()
+
+
+_loop_cache = _PromptLoopCache()
+
+
 class ChatMessage(BaseModel):
     model_config = ConfigDict(extra="allow")
 
@@ -101,6 +133,15 @@ class ChatCompletionRequest(BaseModel):
 def _is_cheap_model(model_name: str) -> bool:
     lowered = (model_name or "").lower()
     return any(kw in lowered for kw in CHEAP_KEYWORDS)
+
+
+def _is_low_complexity_prompt(prompt_text: str, body: ChatCompletionRequest) -> bool:
+    """Deterministic inline complexity heuristic (<0.1ms) for Gate 4 routing."""
+    if len(prompt_text) >= 1200 or len(body.messages) >= 8:
+        return False
+    lowered = prompt_text.lower()
+    heavy_signals = ("architect", "security audit", "formal proof", "refactor entire")
+    return not any(sig in lowered for sig in heavy_signals)
 
 
 def compute_simulated_cost(model_name: str, tokens_in: int, tokens_out: int) -> float:
@@ -406,7 +447,19 @@ async def evaluate_policy_and_dispatch(
                 "BurnBrake Circuit Breaker: Runaway loop halted for this agent.",
             )
 
-        downgraded = bool(policy.get("auto_downgrade")) and not _is_cheap_model(body.model)
+        breaker_enabled = bool(policy.get("breaker_enabled", True))
+        if breaker_enabled and _loop_cache.record_and_is_repeat_block(run_id, agent_id, prompt_text):
+            trip_circuit_policy(agent_id, run_id=run_id)
+            return _emit_block(
+                "100% loop match (fast-path cache)",
+                "BurnBrake Circuit Breaker: Runaway loop halted via fast-path cache.",
+            )
+
+        downgraded = (
+            bool(policy.get("auto_downgrade"))
+            and not _is_cheap_model(body.model)
+            and _is_low_complexity_prompt(prompt_text, body)
+        )
         effective_model = (
             _downgraded_model_for_key(body.model, caller_api_key)
             if downgraded
@@ -427,7 +480,6 @@ async def evaluate_policy_and_dispatch(
         if rejection is not None:
             reason = "BUDGET CAPPED" if "budget" in rejection.lower() else "RATE LIMITED (RPM)"
             return _emit_block(reason, rejection)
-        breaker_enabled = bool(policy.get("breaker_enabled", True))
     else:
         effective_model = body.model if caller_api_key else "gpt-4o"
 

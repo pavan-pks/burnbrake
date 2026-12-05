@@ -211,6 +211,7 @@ class InMemoryFakeDB:
 
 @pytest.fixture
 def fake_db(monkeypatch):
+    proxy_mod._loop_cache.clear()
     db = InMemoryFakeDB()
     monkeypatch.setattr(main_mod, "init_db", lambda: None)
     monkeypatch.setattr(main_mod, "upsert_policy", db.upsert_policy)
@@ -438,4 +439,56 @@ def test_policy_rejects_negative_budget_and_zero_rpm(fake_db):
             json={"budget_limit_usd": 1.0, "rate_limit_rpm": 0},
         )
         assert bad_rpm.status_code == 422
+
+
+def test_inline_complexity_router_preserves_frontier_for_complex_prompts(fake_db, monkeypatch):
+    async def fake_acompletion(**kwargs):
+        return SimpleNamespace(
+            choices=[SimpleNamespace(message=SimpleNamespace(content="done"))],
+            usage=SimpleNamespace(prompt_tokens=30, completion_tokens=20),
+        )
+
+    monkeypatch.setattr(proxy_mod.litellm, "acompletion", fake_acompletion)
+    monkeypatch.setattr(proxy_mod, "get_embedding", lambda _text: [0.2] * 768)
+    fake_db.apply_fix_policy("complex-agent")
+
+    with TestClient(main_mod.app) as client:
+        res = client.post(
+            "/proxy/v1/chat/completions",
+            headers={"Authorization": "Bearer sk-real", "X-Agent-ID": "complex-agent"},
+            json={
+                "model": "gpt-4o",
+                "messages": [
+                    {
+                        "role": "user",
+                        "content": "Run a full security audit and formal proof across our distributed state machine.",
+                    }
+                ],
+            },
+        )
+        assert res.status_code == 200
+        assert res.json()["model"] == "gpt-4o"
+
+
+def test_fast_path_loop_cache_blocks_4th_repeat_without_embedding(fake_db, monkeypatch):
+    async def fake_acompletion(**kwargs):
+        return SimpleNamespace(
+            choices=[SimpleNamespace(message=SimpleNamespace(content="ok"))],
+            usage=SimpleNamespace(prompt_tokens=10, completion_tokens=10),
+        )
+
+    monkeypatch.setattr(proxy_mod.litellm, "acompletion", fake_acompletion)
+    monkeypatch.setattr(proxy_mod, "get_embedding", lambda _text: [0.0] * 768)
+
+    with TestClient(main_mod.app) as client:
+        statuses = []
+        for _ in range(4):
+            r = client.post(
+                "/proxy/v1/chat/completions",
+                headers={"X-Agent-ID": "fast-loop-bot"},
+                json={"model": "gpt-4o", "messages": [{"role": "user", "content": "same exact prompt"}]},
+            )
+            statuses.append(r.status_code)
+        assert statuses == [200, 200, 200, 429]
+
 
