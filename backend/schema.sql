@@ -10,10 +10,15 @@ CREATE TABLE IF NOT EXISTS llm_calls (
   tokens_in INTEGER DEFAULT 0,
   tokens_out INTEGER DEFAULT 0,
   cost_usd FLOAT DEFAULT 0.0,
+  saved_usd FLOAT DEFAULT 0.0,
+  is_blocked BOOLEAN DEFAULT FALSE,
   latency_ms INTEGER DEFAULT 0,
   embedding vector(768),
   timestamp TIMESTAMPTZ DEFAULT NOW()
 );
+
+ALTER TABLE llm_calls ADD COLUMN IF NOT EXISTS saved_usd FLOAT DEFAULT 0.0;
+ALTER TABLE llm_calls ADD COLUMN IF NOT EXISTS is_blocked BOOLEAN DEFAULT FALSE;
 
 CREATE INDEX IF NOT EXISTS llm_calls_embedding_idx
   ON llm_calls USING hnsw (embedding vector_cosine_ops);

@@ -53,6 +53,39 @@ def _extract_prompt_text(messages: list[ChatMessage]) -> str:
     return "\n".join(f"{m.role}: {m.content}" for m in messages).strip()
 
 
+def _log_blocked_call(
+    agent_id: str,
+    task_id: str,
+    prompt_text: str,
+    requested_model: str,
+    saved_usd: float,
+    latency_ms: int,
+    demo_timestamp: Optional[str],
+) -> None:
+    """Background task: increment blocked_calls and log blocked call for analytics."""
+    try:
+        increment_blocked_calls(agent_id)
+        insert_call(
+            {
+                "agent_id": agent_id,
+                "task_id": task_id,
+                "prompt": prompt_text,
+                "response": "[BLOCKED BY BURNBRAKE]",
+                "model": requested_model,
+                "tokens_in": 0,
+                "tokens_out": 0,
+                "cost_usd": 0.0,
+                "saved_usd": round(saved_usd, 8),
+                "is_blocked": True,
+                "latency_ms": latency_ms,
+                "embedding": None,
+                "timestamp": demo_timestamp,
+            }
+        )
+    except Exception:
+        pass
+
+
 def _log_and_check_circuit(
     agent_id: str,
     task_id: str,
@@ -62,7 +95,9 @@ def _log_and_check_circuit(
     tokens_in: int,
     tokens_out: int,
     cost_usd: float,
+    saved_usd: float,
     latency_ms: int,
+    demo_timestamp: Optional[str],
 ) -> None:
     """Background task: embed prompt, persist call, and auto-trip circuit breaker at >= 3 repeats."""
     try:
@@ -77,8 +112,11 @@ def _log_and_check_circuit(
                 "tokens_in": tokens_in,
                 "tokens_out": tokens_out,
                 "cost_usd": cost_usd,
+                "saved_usd": saved_usd,
+                "is_blocked": False,
                 "latency_ms": latency_ms,
                 "embedding": embedding,
+                "timestamp": demo_timestamp,
             }
         )
         similar_count = count_recent_similar_calls(agent_id, embedding, minutes=5)
@@ -95,20 +133,44 @@ async def proxy_chat_completions(
     background_tasks: BackgroundTasks,
     x_agent_id: Optional[str] = Header(default="default-agent", alias="X-Agent-ID"),
     x_task_id: Optional[str] = Header(default="default-task", alias="X-Task-ID"),
+    x_demo_timestamp: Optional[str] = Header(default=None, alias="X-Demo-Timestamp"),
+    x_demo_latency_ms: Optional[int] = Header(default=None, alias="X-Demo-Latency-Ms"),
 ):
     agent_id = (x_agent_id or "default-agent").strip() or "default-agent"
     task_id = (x_task_id or "default-task").strip() or "default-task"
+    prompt_text = _extract_prompt_text(body.messages)
+    est_tokens_in = max(10, len(prompt_text.split()))
+    est_avoided_cost = max(0.0001, _compute_simulated_cost(body.model, est_tokens_in, 40))
+    blocked_latency = int(x_demo_latency_ms) if x_demo_latency_ms is not None else 12
 
     policy = get_policy(agent_id)
     if policy.get("is_paused"):
-        background_tasks.add_task(increment_blocked_calls, agent_id)
+        background_tasks.add_task(
+            _log_blocked_call,
+            agent_id,
+            task_id,
+            prompt_text,
+            body.model,
+            est_avoided_cost,
+            blocked_latency,
+            x_demo_timestamp,
+        )
         return JSONResponse(
             status_code=429,
             content={"error": "Agent service paused by operator"},
         )
 
     if policy.get("circuit_open"):
-        background_tasks.add_task(increment_blocked_calls, agent_id)
+        background_tasks.add_task(
+            _log_blocked_call,
+            agent_id,
+            task_id,
+            prompt_text,
+            body.model,
+            est_avoided_cost,
+            blocked_latency,
+            x_demo_timestamp,
+        )
         return JSONResponse(
             status_code=429,
             content={
@@ -118,7 +180,16 @@ async def proxy_chat_completions(
 
     budget_limit = float(policy.get("budget_limit_usd", 1.0))
     if get_agent_spend(agent_id) >= budget_limit:
-        background_tasks.add_task(increment_blocked_calls, agent_id)
+        background_tasks.add_task(
+            _log_blocked_call,
+            agent_id,
+            task_id,
+            prompt_text,
+            body.model,
+            est_avoided_cost,
+            blocked_latency,
+            x_demo_timestamp,
+        )
         return JSONResponse(
             status_code=429,
             content={"error": "Agent budget cap exceeded"},
@@ -126,7 +197,16 @@ async def proxy_chat_completions(
 
     rate_limit_rpm = int(policy.get("rate_limit_rpm", 30))
     if count_calls_last_minute(agent_id) >= rate_limit_rpm:
-        background_tasks.add_task(increment_blocked_calls, agent_id)
+        background_tasks.add_task(
+            _log_blocked_call,
+            agent_id,
+            task_id,
+            prompt_text,
+            body.model,
+            est_avoided_cost,
+            blocked_latency,
+            x_demo_timestamp,
+        )
         return JSONResponse(
             status_code=429,
             content={"error": "Rate limit exceeded (RPM)"},
@@ -136,7 +216,6 @@ async def proxy_chat_completions(
         "gemini-3.5-flash-lite" if policy.get("auto_downgrade") else body.model
     )
 
-    prompt_text = _extract_prompt_text(body.messages)
     litellm_messages = [{"role": m.role, "content": m.content} for m in body.messages]
     if not litellm_messages:
         litellm_messages = [{"role": "user", "content": "Hello"}]
@@ -151,7 +230,8 @@ async def proxy_chat_completions(
 
     start_ns = time.perf_counter_ns()
     response = litellm.completion(**completion_kwargs)
-    latency_ms = int((time.perf_counter_ns() - start_ns) / 1_000_000)
+    measured_latency_ms = int((time.perf_counter_ns() - start_ns) / 1_000_000)
+    latency_ms = int(x_demo_latency_ms) if x_demo_latency_ms is not None else measured_latency_ms
 
     assistant_content = ""
     if getattr(response, "choices", None):
@@ -166,6 +246,8 @@ async def proxy_chat_completions(
         tokens_out = max(1, len(assistant_content.split()))
 
     cost_usd = _compute_simulated_cost(effective_model, tokens_in, tokens_out)
+    requested_cost = _compute_simulated_cost(body.model, tokens_in, tokens_out)
+    saved_usd = max(0.0, requested_cost - cost_usd) if effective_model != body.model else 0.0
 
     background_tasks.add_task(
         _log_and_check_circuit,
@@ -177,7 +259,9 @@ async def proxy_chat_completions(
         tokens_in=tokens_in,
         tokens_out=tokens_out,
         cost_usd=round(cost_usd, 8),
+        saved_usd=round(saved_usd, 8),
         latency_ms=latency_ms,
+        demo_timestamp=x_demo_timestamp,
     )
 
     return {
