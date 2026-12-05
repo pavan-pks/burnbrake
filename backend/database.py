@@ -330,12 +330,40 @@ def get_analytics() -> dict[str, Any]:
 
 
 def reset_demo_data() -> None:
-    """Wipe only isolated demo runs (run_id != 'live'), preserving live proxy data."""
+    """Wipe isolated demo runs (and legacy demo-bot rows), preserving real user agent data."""
+    demo_bots = (
+        "research-bot",
+        "summary-bot",
+        "rag-indexer",
+        "support-triage",
+        "sql-analyst",
+    )
     with get_connection() as conn:
         with conn.cursor() as cur:
-            cur.execute("DELETE FROM llm_calls WHERE COALESCE(run_id, 'live') <> 'live';")
-            cur.execute("DELETE FROM reports WHERE COALESCE(run_id, 'live') <> 'live';")
-            cur.execute("DELETE FROM agent_policies WHERE COALESCE(run_id, 'live') <> 'live';")
+            cur.execute(
+                """
+                DELETE FROM llm_calls
+                WHERE COALESCE(run_id, 'live') <> 'live'
+                   OR agent_id = ANY(%s);
+                """,
+                (list(demo_bots),),
+            )
+            cur.execute(
+                """
+                DELETE FROM reports
+                WHERE COALESCE(run_id, 'live') <> 'live'
+                   OR agent_id = ANY(%s);
+                """,
+                (list(demo_bots),),
+            )
+            cur.execute(
+                """
+                DELETE FROM agent_policies
+                WHERE COALESCE(run_id, 'live') <> 'live'
+                   OR agent_id = ANY(%s);
+                """,
+                (list(demo_bots),),
+            )
 
 
 def get_metrics() -> dict[str, Any]:

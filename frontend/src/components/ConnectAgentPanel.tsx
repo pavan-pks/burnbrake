@@ -2,8 +2,16 @@ import { useState } from "react";
 import { API_BASE_URL, saveAgentPolicy } from "@/lib/api";
 import { refreshDashboard } from "@/lib/liveStore";
 
+const AGENT_MODELS = [
+  { id: "gpt-4o", label: "OpenAI gpt-4o", downgradeTo: "gpt-4o-mini" },
+  { id: "claude-3-5-sonnet-latest", label: "Anthropic Claude 3.5 Sonnet", downgradeTo: "claude-3-5-haiku-latest" },
+  { id: "gemini-2.5-pro", label: "Google Gemini 2.5 Pro", downgradeTo: "gemini/gemini-3.5-flash-lite" },
+  { id: "gpt-4o-mini", label: "OpenAI gpt-4o-mini", downgradeTo: "Already efficient tier" },
+] as const;
+
 export default function ConnectAgentPanel() {
   const [agentId, setAgentId] = useState("prod-support-agent");
+  const [model, setModel] = useState<string>(AGENT_MODELS[0].id);
   const [budget, setBudget] = useState("5.00");
   const [rpm, setRpm] = useState("30");
   const [autoDowngrade, setAutoDowngrade] = useState(true);
@@ -12,12 +20,19 @@ export default function ConnectAgentPanel() {
   const [copied, setCopied] = useState(false);
 
   const cleanId = agentId.trim() || "prod-support-agent";
+  const selectedModelMeta = AGENT_MODELS.find((m) => m.id === model) ?? AGENT_MODELS[0];
+
   const snippet = `from openai import OpenAI
 
 client = OpenAI(
     base_url="${API_BASE_URL}/proxy/v1",
-    api_key="YOUR_OPENAI_ANTHROPIC_OR_GEMINI_KEY",
+    api_key="YOUR_PROVIDER_API_KEY",
     default_headers={"X-Agent-ID": "${cleanId}"},
+)
+
+resp = client.chat.completions.create(
+    model="${model}",
+    messages=[{"role": "user", "content": "Hello"}],
 )`;
 
   const onRegister = async (e: React.FormEvent) => {
@@ -34,7 +49,9 @@ client = OpenAI(
         auto_downgrade: autoDowngrade,
       });
       await refreshDashboard();
-      setSavedNotice(`Armed "${cleanId}" with $${Number(budget || 5).toFixed(2)} cap & ${rpm} RPM.`);
+      setSavedNotice(
+        `Armed "${cleanId}" (${model}) with $${Number(budget || 5).toFixed(2)} cap & ${rpm} RPM.`,
+      );
     } catch {
       setSavedNotice("Could not reach backend to register policy.");
     } finally {
@@ -62,12 +79,12 @@ client = OpenAI(
           Connect Your Company&apos;s AI Agents
         </h2>
         <p className="text-[13px] leading-[20px] text-muted">
-          Register an agent&apos;s budget &amp; rate limit, then point its OpenAI/LangChain{" "}
-          <code className="font-mono text-ink">base_url</code> at BurnBrake.
+          Choose your agent&apos;s model, set its budget &amp; rate limit, and point its
+          OpenAI/LangChain <code className="font-mono text-ink">base_url</code> at BurnBrake.
         </p>
       </div>
 
-      <form onSubmit={onRegister} className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+      <form onSubmit={onRegister} className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <label className="space-y-1 text-[12px] text-muted">
           <span>Agent ID</span>
           <input
@@ -76,6 +93,20 @@ client = OpenAI(
             onChange={(e) => setAgentId(e.target.value)}
             className="w-full rounded-lg border border-hairline bg-paper px-3 py-2 font-mono text-[13px] text-ink focus:outline-none"
           />
+        </label>
+        <label className="space-y-1 text-[12px] text-muted">
+          <span>Primary Model</span>
+          <select
+            value={model}
+            onChange={(e) => setModel(e.target.value)}
+            className="w-full rounded-lg border border-hairline bg-paper px-3 py-2 font-mono text-[13px] text-ink focus:outline-none"
+          >
+            {AGENT_MODELS.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.label}
+              </option>
+            ))}
+          </select>
         </label>
         <label className="space-y-1 text-[12px] text-muted">
           <span>Budget Cap (USD)</span>
@@ -99,7 +130,7 @@ client = OpenAI(
           />
         </label>
 
-        <div className="sm:col-span-3 flex flex-wrap items-center justify-between gap-3 pt-1">
+        <div className="sm:col-span-2 lg:col-span-4 flex flex-wrap items-center justify-between gap-3 pt-1">
           <label className="inline-flex items-center gap-2 text-[13px] text-ink cursor-pointer">
             <input
               type="checkbox"
@@ -107,7 +138,13 @@ client = OpenAI(
               onChange={(e) => setAutoDowngrade(e.target.checked)}
               className="h-4 w-4 accent-signal"
             />
-            <span>Auto-downgrade trivial prompts (gpt-4o-mini / flash-lite)</span>
+            <span>
+              Auto-downgrade trivial prompts (→{" "}
+              <code className="font-mono text-[12px] text-muted">
+                {selectedModelMeta.downgradeTo}
+              </code>
+              )
+            </span>
           </label>
 
           <button

@@ -5,7 +5,6 @@ import AgentControlStrip from "@/components/AgentControlStrip";
 import BurnPreventedChart from "@/components/BurnPreventedChart";
 import CallLogTable from "@/components/CallLogTable";
 import ConnectAgentPanel from "@/components/ConnectAgentPanel";
-import CustomPromptBox from "@/components/CustomPromptBox";
 import LiveFirewallLog from "@/components/LiveFirewallLog";
 import SpendTicker from "@/components/SpendTicker";
 import { IconBolt } from "@/components/icons";
@@ -324,10 +323,7 @@ export default function MonitorPage() {
         workbenchEnabled={workbenchEnabled}
       />
 
-      <div className="grid grid-cols-1 items-start gap-8 lg:grid-cols-[3fr_2fr]">
-        <CallLogTable calls={calls} />
-        <CustomPromptBox />
-      </div>
+      <CallLogTable calls={calls} />
     </div>
   );
 }
