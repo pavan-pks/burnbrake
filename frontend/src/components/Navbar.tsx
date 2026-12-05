@@ -1,6 +1,4 @@
-
 import { Link, useLocation } from "react-router-dom";
-
 import { useCallback, useEffect, useState } from "react";
 import { IconMoon, IconSun } from "@/components/icons";
 import { checkHealth } from "@/lib/api";
@@ -10,6 +8,9 @@ const LINKS = [
   { href: "/", label: "Monitor" },
   { href: "/audit", label: "Audit" },
   { href: "/report", label: "Report" },
+  { href: "/tutorial", label: "Tutorial" },
+  { href: "/docs", label: "Docs" },
+  { href: "/about", label: "About" },
 ] as const;
 
 const STORAGE_KEY = "burnbrake-theme";
@@ -23,8 +24,6 @@ export default function Navbar() {
   const [theme, setTheme] = useState<Theme>("light");
   const { workbenchEnabled, workbenchBusy, streamConnected } = useLiveTelemetry();
 
-  // The blocking head script has already decided the theme; read it back so the
-  // toggle reflects reality without re-deriving it and causing a mismatch.
   useEffect(() => {
     setTheme(document.documentElement.classList.contains("dark") ? "dark" : "light");
   }, []);
@@ -76,18 +75,19 @@ export default function Navbar() {
   const online = connection === "online";
 
   return (
-    <header className="border-b border-hairline">
+    <header className="sticky top-0 z-30 border-b border-hairline bg-paper/95 backdrop-blur">
       <div className="mx-auto max-w-page">
-        <nav className="flex h-16 w-full items-center justify-between gap-4 px-4 sm:px-6">
-          <Link
-            to="/"
-            className="text-[18px] font-bold leading-[24px] tracking-[-0.02em] text-ink"
-          >
-            BurnBrake
-          </Link>
+        <nav className="flex min-h-16 w-full flex-wrap items-center justify-between gap-3 px-4 py-2 sm:px-6">
+          <div className="flex items-center gap-6">
+            <Link
+              to="/"
+              className="flex items-center gap-2 text-[18px] font-bold leading-[24px] tracking-[-0.02em] text-ink"
+            >
+              <span className="inline-block h-2.5 w-2.5 rounded-sm bg-signal" aria-hidden />
+              BurnBrake
+            </Link>
 
-          <div className="flex items-center gap-3 sm:gap-8">
-            <ul className="flex items-center gap-3 sm:gap-8">
+            <ul className="flex flex-wrap items-center gap-4 sm:gap-6">
               {LINKS.map((link) => {
                 const active =
                   link.href === "/" ? pathname === "/" : pathname.startsWith(link.href);
@@ -97,7 +97,7 @@ export default function Navbar() {
                       to={link.href}
                       aria-current={active ? "page" : undefined}
                       className={`text-[14px] leading-[20px] transition-colors ${
-                        active ? "font-medium text-ink" : "text-muted hover:text-ink"
+                        active ? "font-semibold text-ink" : "text-muted hover:text-ink"
                       }`}
                     >
                       {link.label}
@@ -106,7 +106,9 @@ export default function Navbar() {
                 );
               })}
             </ul>
+          </div>
 
+          <div className="flex items-center gap-2.5 sm:gap-3">
             <button
               type="button"
               role="switch"
@@ -140,25 +142,22 @@ export default function Navbar() {
               onClick={toggleTheme}
               aria-label={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
               aria-pressed={theme === "dark"}
-              className="flex items-center gap-2 rounded-lg border border-hairline px-3 py-2 text-[14px] leading-[20px] text-muted transition-colors hover:border-muted hover:text-ink"
+              className="flex items-center gap-1.5 rounded-lg border border-hairline px-2.5 py-1.5 text-[13px] leading-[18px] text-muted transition-colors hover:border-muted hover:text-ink"
             >
               {theme === "dark" ? <IconSun /> : <IconMoon />}
-              <span className="hidden sm:inline">
+              <span className="hidden md:inline">
                 {theme === "dark" ? "Light" : "Dark"}
               </span>
             </button>
 
-            <div role="status" aria-live="polite" className="flex items-center gap-2">
+            <div role="status" aria-live="polite" className="flex items-center gap-1.5 pl-1">
               <span
                 aria-hidden
                 className={`h-2 w-2 rounded-full ${
                   online ? (streamConnected ? "bg-emerald-500" : "bg-ink") : "animate-pulse bg-muted"
                 }`}
               />
-              <span className="sr-only sm:hidden">
-                {online ? (streamConnected ? "Live SSE" : "Online") : "Waking..."}
-              </span>
-              <span className="hidden text-[14px] leading-[20px] text-muted sm:inline">
+              <span className="hidden text-[13px] leading-[18px] text-muted sm:inline">
                 {online ? (streamConnected ? "Live" : "Online") : "Waking..."}
               </span>
             </div>

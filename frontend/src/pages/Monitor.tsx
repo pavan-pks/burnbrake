@@ -1,5 +1,7 @@
 import { useState } from "react";
+import { Link } from "react-router-dom";
 import AgentBudgetChart from "@/components/AgentBudgetChart";
+import AgentControlStrip from "@/components/AgentControlStrip";
 import BurnPreventedChart from "@/components/BurnPreventedChart";
 import CallLogTable from "@/components/CallLogTable";
 import CustomPromptBox from "@/components/CustomPromptBox";
@@ -12,7 +14,11 @@ import {
   triggerDemo,
   type ReplayBreakdown,
 } from "@/lib/api";
-import { refreshDashboard, useLiveTelemetry } from "@/lib/liveStore";
+import {
+  refreshDashboard,
+  toggleWorkbenchMode,
+  useLiveTelemetry,
+} from "@/lib/liveStore";
 
 type ReplaySpeed = "1x" | "10x" | "Instant";
 
@@ -23,8 +29,15 @@ const SPEEDS: { key: ReplaySpeed; label: string }[] = [
 ];
 
 export default function MonitorPage() {
-  const { analytics, calls, workbenchEnabled, streamConnected, liveLogs } =
-    useLiveTelemetry();
+  const {
+    analytics,
+    calls,
+    agents,
+    workbenchEnabled,
+    workbenchBusy,
+    streamConnected,
+    liveLogs,
+  } = useLiveTelemetry();
   const [simulating, setSimulating] = useState(false);
   const [resetting, setResetting] = useState(false);
   const [speed, setSpeed] = useState<ReplaySpeed>("10x");
@@ -76,7 +89,47 @@ export default function MonitorPage() {
   };
 
   return (
-    <div className="space-y-12">
+    <div className="space-y-10">
+      <div
+        className={`flex flex-wrap items-center justify-between gap-4 rounded-card border px-5 py-3.5 ${
+          workbenchEnabled
+            ? "border-emerald-500/30 bg-emerald-500/5"
+            : "border-rose-500/30 bg-rose-500/5"
+        }`}
+      >
+        <div className="space-y-0.5">
+          <p className="text-[14px] font-medium text-ink">
+            {workbenchEnabled
+              ? "Active AI Spend Firewall: Enforcing budgets, RPM limits, auto-downgrade, and 5-in-5m loop circuit breakers."
+              : "Unprotected Mode: Every agent call bills at full frontier rates with zero loop or budget protection."}
+          </p>
+          <p className="text-[12px] text-muted">
+            New to BurnBrake? Follow the{" "}
+            <Link to="/tutorial" className="underline hover:text-ink">
+              5-step interactive tutorial
+            </Link>{" "}
+            or connect your own Python/JS agent in{" "}
+            <Link to="/docs" className="underline hover:text-ink">
+              Docs
+            </Link>
+            .
+          </p>
+        </div>
+
+        <button
+          type="button"
+          disabled={workbenchBusy}
+          onClick={() => void toggleWorkbenchMode()}
+          className={`shrink-0 rounded-lg px-4 py-2 font-mono text-[12px] font-semibold transition-colors disabled:opacity-50 ${
+            workbenchEnabled
+              ? "border border-emerald-500/40 bg-emerald-500/15 text-emerald-700 hover:bg-emerald-500/25 dark:text-emerald-300"
+              : "bg-signal text-surface hover:bg-signal/90"
+          }`}
+        >
+          {workbenchEnabled ? "Disable Guardrails" : "Enable Guardrails"}
+        </button>
+      </div>
+
       <div className="flex flex-col gap-8 sm:flex-row sm:items-end sm:justify-between">
         <div className="min-w-0 sm:flex-1">
           <SpendTicker analytics={analytics} />
@@ -169,6 +222,8 @@ export default function MonitorPage() {
           tiers={analytics?.tiers ?? []}
         />
       </div>
+
+      <AgentControlStrip agents={agents} workbenchEnabled={workbenchEnabled} />
 
       <LiveFirewallLog
         logs={liveLogs}

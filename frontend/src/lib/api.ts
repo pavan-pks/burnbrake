@@ -777,7 +777,7 @@ export async function saveAgentPolicy(
         is_paused: policy.is_paused,
         budget_limit_usd: policy.budget_limit_usd,
         rate_limit_rpm: policy.rate_limit_rpm,
-        circuit_open: policy.breaker_enabled,
+        breaker_enabled: policy.breaker_enabled,
         auto_downgrade: policy.auto_downgrade,
       },
     },

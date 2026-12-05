@@ -4,6 +4,7 @@ import {
   getDashboard,
   getWorkbenchMode,
   setWorkbenchMode,
+  type Agent,
   type Analytics,
   type CallRecord,
   type StreamEvent,
@@ -12,6 +13,7 @@ import {
 export type LiveTelemetryState = {
   analytics: Analytics | null;
   calls: CallRecord[];
+  agents: Agent[];
   workbenchEnabled: boolean;
   workbenchBusy: boolean;
   streamConnected: boolean;
@@ -21,6 +23,7 @@ export type LiveTelemetryState = {
 let state: LiveTelemetryState = {
   analytics: null,
   calls: [],
+  agents: [],
   workbenchEnabled: false,
   workbenchBusy: false,
   streamConnected: false,
@@ -57,6 +60,7 @@ export async function refreshDashboard(): Promise<void> {
       ...prev,
       calls: payload.calls.slice(0, 30),
       analytics: payload.analytics,
+      agents: payload.agents,
     }));
   } catch {
     /* Next SSE event or manual retry recovers cleanly. */
