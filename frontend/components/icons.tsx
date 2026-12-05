@@ -63,6 +63,15 @@ export function IconArrowRight({
   );
 }
 
+export function IconPlus({ color = "currentColor", ...props }: IconProps) {
+  return (
+    <Frame color={color} {...props}>
+      <path d="M9 2.5V15.5" />
+      <path d="M2.5 9H15.5" />
+    </Frame>
+  );
+}
+
 export function IconCheck({ color = "currentColor", ...props }: IconProps) {
   return (
     <Frame color={color} {...props}>
