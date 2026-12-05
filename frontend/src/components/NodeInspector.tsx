@@ -11,7 +11,11 @@ import {
 export type NodeInspectorProps = {
   agent: Agent;
   onClose: () => void;
-  onSaved: (draft: AgentPolicyDraft) => void;
+  /**
+   * Receives the policy the server actually persisted, not the local draft, so
+   * the parent list stays in step with the database.
+   */
+  onSaved: (policy: AgentPolicyDraft) => void;
   onResetPolicy: () => Promise<void>;
   onRunAutopsy: (agentId: string) => Promise<void>;
   /** Live spend, refreshed by the page poll, so the meter keeps moving. */
@@ -26,12 +30,23 @@ type SaveState =
 
 function draftFrom(agent: Agent): AgentPolicyDraft {
   return {
-    status: agent.status,
-    budget_cap_usd: agent.budget_cap_usd,
+    is_paused: agent.is_paused,
+    budget_limit_usd: agent.budget_limit_usd,
     rate_limit_rpm: agent.rate_limit_rpm,
+    breaker_enabled: agent.breaker_enabled,
     auto_downgrade: agent.auto_downgrade,
-    loop_breaker: agent.loop_breaker,
   };
+}
+
+/** Compares two drafts field by field, so "dirty" cannot miss a change. */
+function sameDraft(a: AgentPolicyDraft, b: AgentPolicyDraft): boolean {
+  return (
+    a.is_paused === b.is_paused &&
+    a.budget_limit_usd === b.budget_limit_usd &&
+    a.rate_limit_rpm === b.rate_limit_rpm &&
+    a.breaker_enabled === b.breaker_enabled &&
+    a.auto_downgrade === b.auto_downgrade
+  );
 }
 
 /* -------------------------------------------------------------------------- */
@@ -192,6 +207,12 @@ export default function NodeInspector({
   liveSpendUsd,
 }: NodeInspectorProps) {
   const [draft, setDraft] = useState<AgentPolicyDraft>(() => draftFrom(agent));
+  /**
+   * The last policy the server confirmed. `draft` is the edit buffer and this
+   * is the baseline, so "dirty" compares against what is actually stored
+   * rather than against a poll that may not have landed yet.
+   */
+  const [saved, setSaved] = useState<AgentPolicyDraft>(() => draftFrom(agent));
   const [save, setSave] = useState<SaveState>({ kind: "idle" });
   const [resetting, setResetting] = useState(false);
   const [auditing, setAuditing] = useState(false);
@@ -200,32 +221,41 @@ export default function NodeInspector({
   // object would wipe the "Policy saved" confirmation the moment the parent
   // echoes the saved policy back through the agent prop.
   useEffect(() => {
-    setDraft(draftFrom(agent));
+    const next = draftFrom(agent);
+    setDraft(next);
+    setSaved(next);
     setSave({ kind: "idle" });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [agent.agent_id]);
 
   const snippetBaseUrl = useMemo(() => API_BASE_URL, []);
 
-  const dirty =
-    draft.status !== agent.status ||
-    draft.budget_cap_usd !== agent.budget_cap_usd ||
-    draft.rate_limit_rpm !== agent.rate_limit_rpm ||
-    draft.auto_downgrade !== agent.auto_downgrade ||
-    draft.loop_breaker !== agent.loop_breaker;
+  const dirty = !sameDraft(draft, saved);
 
   const budgetPct =
-    draft.budget_cap_usd > 0
-      ? Math.min(100, Math.max(0, (liveSpendUsd / draft.budget_cap_usd) * 100))
+    draft.budget_limit_usd > 0
+      ? Math.min(100, Math.max(0, (liveSpendUsd / draft.budget_limit_usd) * 100))
       : 0;
-  const overCap = draft.budget_cap_usd > 0 && liveSpendUsd >= draft.budget_cap_usd;
+  const overCap =
+    draft.budget_limit_usd > 0 && liveSpendUsd >= draft.budget_limit_usd;
 
   const onSave = async () => {
     setSave({ kind: "saving" });
     try {
-      await saveAgentPolicy(agent.agent_id, draft);
+      const response = await saveAgentPolicy(agent.agent_id, draft);
+      // Hydrate from what the server echoed back, not from the local draft:
+      // if the backend clamped a value, the panel shows the clamped value.
+      const persisted: AgentPolicyDraft = {
+        is_paused: response.policy.is_paused,
+        budget_limit_usd: response.policy.budget_limit_usd,
+        rate_limit_rpm: response.policy.rate_limit_rpm,
+        breaker_enabled: response.policy.breaker_enabled,
+        auto_downgrade: response.policy.auto_downgrade,
+      };
+      setDraft(persisted);
+      setSaved(persisted);
       setSave({ kind: "saved" });
-      onSaved(draft);
+      onSaved(persisted);
     } catch (error) {
       setSave({
         kind: "error",
@@ -238,7 +268,17 @@ export default function NodeInspector({
     setResetting(true);
     try {
       await onResetPolicy();
-      setDraft((current) => ({ ...current, auto_downgrade: false, loop_breaker: false }));
+      // The reset endpoint restores backend defaults but returns no row, so the
+      // baseline and the buffer are both cleared to the documented defaults.
+      const cleared: AgentPolicyDraft = {
+        is_paused: false,
+        budget_limit_usd: 1,
+        rate_limit_rpm: 30,
+        breaker_enabled: false,
+        auto_downgrade: false,
+      };
+      setDraft(cleared);
+      setSaved(cleared);
     } finally {
       setResetting(false);
     }
@@ -289,27 +329,27 @@ export default function NodeInspector({
             aria-label="Service status"
             className="mt-4 flex items-center gap-2"
           >
-            {(["active", "stopped"] as const).map((option) => {
-              const selected = draft.status === option;
+            {([false, true] as const).map((paused) => {
+              const selected = draft.is_paused === paused;
               return (
                 <button
-                  key={option}
+                  key={String(paused)}
                   type="button"
                   role="radio"
                   aria-checked={selected}
                   onClick={() => {
-                    setDraft((c) => ({ ...c, status: option }));
+                    setDraft((c) => ({ ...c, is_paused: paused }));
                     setSave({ kind: "idle" });
                   }}
                   className={`rounded-lg border px-3 py-2 text-[14px] font-medium leading-[20px] transition-colors ${
                     selected
-                      ? option === "stopped"
+                      ? paused
                         ? "border-signal bg-signal text-surface"
                         : "border-ink bg-ink text-surface"
                       : "border-hairline bg-surface text-muted hover:border-muted hover:text-ink"
                   }`}
                 >
-                  {option === "active" ? "Active" : "Stopped"}
+                  {paused ? "Paused" : "Active"}
                 </button>
               );
             })}
@@ -326,12 +366,12 @@ export default function NodeInspector({
               label="Monthly cap"
               prefix="$"
               suffix="USD"
-              value={draft.budget_cap_usd}
+              value={draft.budget_limit_usd}
               min={0}
               step={0.01}
               disabled={save.kind === "saving"}
               onChange={(next) => {
-                setDraft((c) => ({ ...c, budget_cap_usd: next }));
+                setDraft((c) => ({ ...c, budget_limit_usd: next }));
                 setSave({ kind: "idle" });
               }}
             />
@@ -347,7 +387,7 @@ export default function NodeInspector({
                   overCap ? "text-signal" : "text-muted"
                 }`}
               >
-                {draft.budget_cap_usd > 0 ? `${budgetPct.toFixed(0)}%` : "No cap"}
+                {draft.budget_limit_usd > 0 ? `${budgetPct.toFixed(0)}%` : "No cap"}
               </span>
             </div>
             <div
@@ -402,14 +442,45 @@ export default function NodeInspector({
               }}
             />
             <Toggle
-              label="Loop Breaker"
-              checked={draft.loop_breaker}
+              label="Breaker Enabled"
+              checked={draft.breaker_enabled}
               disabled={save.kind === "saving"}
               onChange={(next) => {
-                setDraft((c) => ({ ...c, loop_breaker: next }));
+                setDraft((c) => ({ ...c, breaker_enabled: next }));
                 setSave({ kind: "idle" });
               }}
             />
+
+            {/*
+              Circuit state is reported, never edited. Whether the breaker has
+              fired is decided by the gateway in response to traffic, so it is
+              shown as a status row next to the armed/disarmed switch instead of
+              being one more toggle that implies an operator can set it.
+            */}
+            <div className="flex w-full items-center justify-between gap-4 py-2">
+              <span className="text-[14px] leading-[20px] text-ink">
+                Circuit Tripped
+              </span>
+              <span
+                role="status"
+                className={`inline-flex items-center gap-2 text-[14px] font-medium leading-[20px] ${
+                  agent.circuit_tripped ? "text-signal" : "text-muted"
+                }`}
+              >
+                <span
+                  aria-hidden
+                  className={`h-2 w-2 rounded-full ${
+                    agent.circuit_tripped ? "bg-signal" : "bg-hairline"
+                  }`}
+                />
+                {agent.circuit_tripped ? "Tripped" : "Clear"}
+              </span>
+            </div>
+            {draft.breaker_enabled && !agent.circuit_tripped && (
+              <p className="mt-1 text-[14px] leading-[20px] text-muted">
+                Armed and waiting for a runaway loop.
+              </p>
+            )}
           </div>
 
           <div className="mt-4 flex items-center justify-between gap-4">

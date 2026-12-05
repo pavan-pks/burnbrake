@@ -431,13 +431,25 @@ forever, so `requestOptional()` remembers a **404** for the life of the page and
 skips the probe afterwards. A network error is deliberately *not* remembered: it
 is a transport problem, not a missing route, and must be retried.
 
-### Gateway endpoints — same caveat as `resetPolicy`
+### Gateway endpoints — now implemented
 
-`GET /api/agents` and `PUT /api/policies/{agent_id}` are **not implemented** in
-`backend/main.py` on `origin/backend` or `origin/dev` (8 routes: health, metrics,
-calls, demo, audit, report, policies/apply, policies/reset). The
-`agent_policies` table also has no `status`, `budget_cap_usd`, or
-`rate_limit_rpm` columns — only `circuit_open` and `auto_downgrade`.
+`origin/backend` (`bb26cda`) ships 13 routes including `GET /api/agents`,
+`GET /api/analytics`, `POST /api/demo/reset` and `PUT /api/policies/{agent_id}`.
+The `agent_policies` table carries `is_paused`, `budget_limit_usd`,
+`rate_limit_rpm`, `circuit_open` and `auto_downgrade`.
+
+**`breaker_enabled` vs `circuit_tripped`.** The backend stores both on the
+single `circuit_open` column, so the wire format cannot currently distinguish
+"the operator armed the breaker" from "the breaker has fired". The UI keeps them
+as separate concepts anyway:
+
+- **Breaker Enabled** — a toggle in the inspector, written to `circuit_open`.
+- **Circuit Tripped** — a read-only status row, read from `circuit_open`.
+
+Until the API separates them, tripping the breaker makes it read as both armed
+and tripped. `normalizeAgent()` prefers explicit `circuit_tripped` /
+`breaker_enabled` fields when a payload supplies them, so the split becomes
+real without a UI change once the backend adds those columns.
 
 The frontend therefore degrades rather than inventing data:
 

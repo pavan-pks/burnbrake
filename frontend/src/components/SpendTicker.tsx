@@ -37,7 +37,7 @@ function compact(value: number): string {
 }
 
 export default function SpendTicker({ analytics }: SpendTickerProps) {
-  const prevented = analytics?.prevented_usd ?? null;
+  const prevented = analytics?.total_saved_usd ?? null;
   const savings = analytics?.savings_rate_pct ?? null;
 
   return (

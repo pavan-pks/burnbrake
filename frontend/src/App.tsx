@@ -39,8 +39,14 @@ export default function App() {
     <>
       <Navbar />
       <main className="mx-auto w-full max-w-page px-6 pb-24">
+        {/*
+          Precise about what is simulated. Calls really go out to Gemini
+          through the proxy; only the dollar figures are computed from a price
+          table (see `_compute_simulated_cost`), so "simulated" alone would
+          wrongly imply the traffic is fake.
+        */}
         <p className="mt-12 text-[14px] leading-[20px] text-muted">
-          Simulated environment — live proxy telemetry
+          Live proxy routing — costs computed from a fixed price table
         </p>
         <div className="mt-12">
           <Suspense fallback={<RouteFallback />}>

@@ -27,7 +27,7 @@ Built for the **Zyrelyx Global AI Hackathon (Dec 2026)**.
 | **Backend** | Python 3.11+, FastAPI, Uvicorn, LiteLLM, LangGraph, Pydantic |
 | **AI & Embeddings** | Google Gemini (`gemini-3.5-flash-lite` for inference, `gemini-embedding-001` at 768 dims) |
 | **Database** | Neon PostgreSQL + `pgvector` (HNSW cosine index) |
-| **Frontend** | Next.js 14 (App Router), TypeScript, Tailwind CSS, React Flow (`@xyflow/react`), Recharts, `react-markdown` |
+| **Frontend** | Vite 5 + React 18 (SPA, React Router 6), TypeScript, Tailwind CSS, React Flow (`@xyflow/react`), Recharts, `react-markdown` |
 | **Deployment** | Render (Backend API), Vercel (Frontend Dashboard), Neon (Database) |
 
 ---
@@ -53,21 +53,27 @@ burnbrake/
 │       ├── model_router.py         # Step 2: Batched complexity scoring
 │       └── report_generator.py     # Step 3: Markdown Cost Autopsy Report
 │
-├── frontend/                       # Next.js 14 TypeScript dashboard
+├── frontend/                       # Vite 5 + React 18 SPA
 │   ├── package.json
+│   ├── index.html                  # SPA shell + blocking theme script
+│   ├── vite.config.ts
 │   ├── .env.local.example
-│   ├── lib/
-│   │   └── api.ts                  # Typed backend API client
-│   ├── components/
-│   │   ├── Navbar.tsx
-│   │   ├── SpendTicker.tsx
-│   │   ├── CallLogTable.tsx
-│   │   ├── CustomPromptBox.tsx
-│   │   ├── AgentGraph.tsx
-│   │   └── WasteChart.tsx
-│   └── app/
-│       ├── layout.tsx
-│       ├── page.tsx                # Live Monitor + Custom Prompt Tester
+│   └── src/
+│       ├── main.tsx                # createRoot + BrowserRouter
+│       ├── App.tsx                 # routes: / , /audit , /report
+│       ├── lib/
+│       │   └── api.ts              # Typed backend API client
+│       ├── components/
+│       │   ├── Navbar.tsx
+│       │   ├── SpendTicker.tsx
+│       │   ├── CallLogTable.tsx
+│       │   ├── CustomPromptBox.tsx
+│       │   ├── AgentGraph.tsx
+│       │   └── WasteChart.tsx
+│       └── pages/
+│           ├── Monitor.tsx         # Live Monitor + Custom Prompt Tester
+│           ├── Audit.tsx           # Gateway Canvas + Node Inspector
+│           └── Report.tsx          # Autopsy Report
 │       ├── audit/
 │       │   └── page.tsx            # Audit Lab + Visual Graph + Flags
 │       └── report/
@@ -111,9 +117,27 @@ uvicorn main:app --reload --port 8000
 cd frontend
 npm install
 cp .env.local.example .env.local
-# Ensure NEXT_PUBLIC_API_URL=http://localhost:8000
-npm run dev
+# Ensure VITE_API_URL=http://localhost:8000
+npm run dev          # http://localhost:3000
+npm run build        # tsc --noEmit + vite build -> dist/
+npm run preview      # serve dist/ on :3000
 ```
+
+### 5. Running a demo (no API keys needed for the UI)
+
+The dashboard needs **no LLM key to render** — it reads telemetry that is
+already in Postgres. Two things do need a key, and the UI says so rather than
+failing silently:
+
+- `POST /proxy/v1/chat/completions` makes a real Gemini call.
+- `POST /api/audit` runs the LangGraph pipeline, whose router stage calls Gemini.
+
+To replay the scripted scenario, click **Simulate Traffic** on the Monitor with
+a replay speed (`1x` / `120x` / `Instant`) selected. It calls
+`POST /api/demo/reset` then `POST /api/demo/trigger`, and reports the run as
+**allowed / downgraded / blocked / failed** counted from the rows that actually
+landed. Without `GEMINI_API_KEY`, audit stages fail and the Audit page shows the
+stage-level error instead of an empty "no flagged calls" result.
 
 ---
 
@@ -128,7 +152,12 @@ npm run dev
 | `POST` | `/api/demo/trigger` | Runs simulated `research-bot` and `summary-bot` in background |
 | `POST` | `/api/audit` | Runs 3-step LangGraph cost audit for an `agent_id` |
 | `GET` | `/api/report/{agent_id}` | Fetches the latest Cost Autopsy Report for an agent |
+| `GET` | `/api/agents` | Per-agent spend, calls, blocked count and policy |
+| `GET` | `/api/analytics` | `timeseries`, `by_model`, and `summary` over the last 100 calls |
+| `POST` | `/api/demo/reset` | Wipes `llm_calls` and `reports` before a demo |
+| `PUT` | `/api/policies/{agent_id}` | Persists `is_paused`, `budget_limit_usd`, `rate_limit_rpm`, `circuit_open`, `auto_downgrade` |
 | `POST` | `/api/policies/{agent_id}/apply` | Enables `auto_downgrade` and resets `circuit_open` |
+| `POST` | `/api/policies/{agent_id}/reset` | Restores default policy for an agent |
 
 ---
 
