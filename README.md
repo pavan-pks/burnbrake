@@ -17,6 +17,7 @@
     <strong>Live App:</strong> <a href="https://burnbrake-coral.vercel.app">burnbrake-coral.vercel.app</a> ·
     <strong>Live API:</strong> <a href="https://burnbrake.onrender.com">burnbrake.onrender.com</a> ·
     <strong>Swagger Docs:</strong> <a href="https://burnbrake.onrender.com/docs">/docs</a> ·
+    <strong>Demo Video:</strong> <a href="https://www.youtube.com/watch?v=UEElwobpLjY">YouTube</a> ·
     <a href="#screenshots">Screenshots</a> ·
     <a href="#architecture">Architecture</a> ·
     <a href="#impact">Benchmarks</a> ·
