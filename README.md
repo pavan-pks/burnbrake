@@ -124,7 +124,7 @@ flowchart LR
 
 ---
 
-## Sponsor Technology
+## Core AI & Infrastructure Integrations
 
 - **Google Gemini (`gemini-3.5-flash-lite`, `gemini-embedding-001`):** `768`-dim embeddings for semantic loop detection + batched complexity scoring (`1–10`) in `model_router`.
 - **Neon PostgreSQL + `pgvector`:** Relational call/policy/report storage + HNSW vector similarity (`vector_cosine_ops`).
