@@ -179,39 +179,59 @@ def get_continuous_status() -> dict[str, Any]:
 async def _continuous_loop(speed: str, run_id: str, stop_event: asyncio.Event) -> None:
     rng = random.Random(42)
     normalized = (speed or "1x").strip().lower()
-    step_delay = 0.65 if normalized == "1x" else (0.18 if normalized in ("10x", "120x") else 0.06)
+    step_delay = 0.85 if normalized == "1x" else (0.35 if normalized in ("10x", "120x") else 0.25)
     idx = 0
+
+    def _run_step_in_thread(
+        _agent_id: str,
+        _task_id: str,
+        _prompt: str,
+        _idx: int,
+        _ts: str,
+        _latency: int,
+    ) -> None:
+        body = ChatCompletionRequest(
+            model="gpt-4o",
+            messages=[ChatMessage(role="user", content=_prompt)],
+            max_tokens=100,
+        )
+
+        async def _provider(
+            msgs: list[dict[str, Any]],
+            mt: Optional[int],
+            _aid: str = _agent_id,
+            _tid: str = _task_id,
+        ) -> dict[str, Any]:
+            return await _local_deterministic_provider(
+                msgs, mt, agent_id=_aid, task_id=_tid
+            )
+
+        asyncio.run(
+            evaluate_policy_and_dispatch(
+                body=body,
+                agent_id=_agent_id,
+                task_id=f"{_task_id}-{_idx}",
+                run_id=run_id,
+                timestamp=_ts,
+                latency_override_ms=_latency,
+                provider_fn=_provider,
+                embedding_override=_deterministic_embedding(f"user: {_prompt}"),
+            )
+        )
 
     while not stop_event.is_set():
         agent_id, task_id, prompt, _ = WORKLOAD_STEPS[idx % len(WORKLOAD_STEPS)]
         idx += 1
         ts = datetime.now(timezone.utc).isoformat()
         try:
-            body = ChatCompletionRequest(
-                model="gpt-4o",
-                messages=[ChatMessage(role="user", content=prompt)],
-                max_tokens=100,
-            )
-
-            async def _provider(
-                msgs: list[dict[str, Any]],
-                mt: Optional[int],
-                _aid: str = agent_id,
-                _tid: str = task_id,
-            ) -> dict[str, Any]:
-                return await _local_deterministic_provider(
-                    msgs, mt, agent_id=_aid, task_id=_tid
-                )
-
-            await evaluate_policy_and_dispatch(
-                body=body,
-                agent_id=agent_id,
-                task_id=f"{task_id}-{idx}",
-                run_id=run_id,
-                timestamp=ts,
-                latency_override_ms=rng.randint(120, 850),
-                provider_fn=_provider,
-                embedding_override=_deterministic_embedding(f"user: {prompt}"),
+            await asyncio.to_thread(
+                _run_step_in_thread,
+                agent_id,
+                task_id,
+                prompt,
+                idx,
+                ts,
+                rng.randint(120, 850),
             )
         except Exception:
             pass

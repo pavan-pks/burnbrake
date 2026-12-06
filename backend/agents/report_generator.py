@@ -80,7 +80,8 @@ def report_generator_node(state: BurnBrakeState) -> dict[str, Any]:
         response = litellm.completion(
             model="gemini/gemini-3.5-flash-lite",
             messages=[{"role": "user", "content": prompt}],
-            num_retries=1,
+            num_retries=0,
+            timeout=10,
         )
         markdown = (response.choices[0].message.content or "").strip()
         if not markdown:

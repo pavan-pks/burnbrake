@@ -61,7 +61,7 @@ def model_router_node(state: BurnBrakeState) -> dict[str, Any]:
             if not c.get("is_blocked")
             and int(c["id"]) not in duplicate_ids
             and _is_expensive_model(c.get("model", ""))
-        ]
+        ][:30]
 
         if not expensive_calls:
             return {
@@ -89,7 +89,8 @@ def model_router_node(state: BurnBrakeState) -> dict[str, Any]:
             response = litellm.completion(
                 model="gemini/gemini-3.5-flash-lite",
                 messages=[{"role": "user", "content": scoring_prompt}],
-                num_retries=1,
+                num_retries=0,
+                timeout=10,
             )
             raw_content = response.choices[0].message.content or "[]"
             scored_items = _extract_json_array(raw_content)

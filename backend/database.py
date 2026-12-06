@@ -473,34 +473,36 @@ def get_all_calls(limit: int = 30) -> list[dict[str, Any]]:
 def get_redundant_pairs(agent_id: str, lookback_hours: int = 24) -> list[dict[str, Any]]:
     """
     Find semantically duplicate call pairs (cosine similarity > 0.92) within bounded lookback_hours.
-    Deduplicates on b.id so each repeated call's cost_usd is counted at most once.
+    Bounds the candidate window to the 100 most recent calls so self-join stays sub-20ms.
     """
     hours = max(1, min(int(lookback_hours), 168))
     query = """
+        WITH recent AS (
+            SELECT id, embedding, COALESCE(cost_usd, 0.0)::float AS cost_usd
+            FROM llm_calls
+            WHERE agent_id = %s
+              AND COALESCE(is_blocked, FALSE) = FALSE
+              AND timestamp >= NOW() - (%s * INTERVAL '1 hour')
+              AND embedding IS NOT NULL
+            ORDER BY id DESC
+            LIMIT 100
+        )
         SELECT DISTINCT ON (b.id)
             a.id AS call_id_1,
             b.id AS call_id_2,
             (1.0 - (a.embedding <=> b.embedding))::float AS similarity_score,
-            COALESCE(b.cost_usd, 0.0)::float AS wasted_usd
-        FROM llm_calls a
-        JOIN llm_calls b
-          ON a.agent_id = b.agent_id
-         AND a.id < b.id
-        WHERE a.agent_id = %s
-          AND COALESCE(a.is_blocked, FALSE) = FALSE
-          AND COALESCE(b.is_blocked, FALSE) = FALSE
-          AND a.timestamp >= NOW() - (%s * INTERVAL '1 hour')
-          AND b.timestamp >= NOW() - (%s * INTERVAL '1 hour')
-          AND a.embedding IS NOT NULL
-          AND b.embedding IS NOT NULL
-          AND (a.embedding <=> b.embedding) <> 'NaN'::float8
+            b.cost_usd AS wasted_usd
+        FROM recent a
+        JOIN recent b
+          ON a.id < b.id
+        WHERE (a.embedding <=> b.embedding) <> 'NaN'::float8
           AND (1.0 - (a.embedding <=> b.embedding)) > 0.92
         ORDER BY b.id, similarity_score DESC
-        LIMIT 500;
+        LIMIT 100;
     """
     with get_connection() as conn:
         with conn.cursor() as cur:
-            cur.execute(query, (agent_id, hours, hours))
+            cur.execute(query, (agent_id, hours))
             rows = cur.fetchall() or []
 
     return [
@@ -515,7 +517,7 @@ def get_redundant_pairs(agent_id: str, lookback_hours: int = 24) -> list[dict[st
 
 
 def get_calls_for_agent(agent_id: str, lookback_hours: int = 24) -> list[dict[str, Any]]:
-    """Return bounded calls for an agent within lookback_hours (max 168h, limit 500)."""
+    """Return bounded calls for an agent within lookback_hours (max 168h, limit 120)."""
     hours = max(1, min(int(lookback_hours), 168))
     with get_connection() as conn:
         with conn.cursor() as cur:
@@ -526,8 +528,7 @@ def get_calls_for_agent(agent_id: str, lookback_hours: int = 24) -> list[dict[st
                     COALESCE(run_id, 'live') AS run_id,
                     agent_id,
                     COALESCE(task_id, '') AS task_id,
-                    prompt,
-                    COALESCE(response, '') AS response,
+                    LEFT(prompt, 500) AS prompt,
                     model,
                     COALESCE(requested_model, model) AS requested_model,
                     COALESCE(served_model, model) AS served_model,
@@ -541,7 +542,7 @@ def get_calls_for_agent(agent_id: str, lookback_hours: int = 24) -> list[dict[st
                 WHERE agent_id = %s
                   AND timestamp >= NOW() - (%s * INTERVAL '1 hour')
                 ORDER BY timestamp DESC, id DESC
-                LIMIT 500;
+                LIMIT 120;
                 """,
                 (agent_id, hours),
             )
@@ -554,7 +555,7 @@ def get_calls_for_agent(agent_id: str, lookback_hours: int = 24) -> list[dict[st
             "agent_id": str(r["agent_id"]),
             "task_id": str(r["task_id"]),
             "prompt": str(r["prompt"]),
-            "response": str(r["response"]),
+            "response": "",
             "model": str(r["model"]),
             "requested_model": str(r["requested_model"]),
             "served_model": str(r["served_model"]),
