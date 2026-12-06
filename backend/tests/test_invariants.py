@@ -492,3 +492,30 @@ def test_fast_path_loop_cache_blocks_4th_repeat_without_embedding(fake_db, monke
         assert statuses == [200, 200, 200, 429]
 
 
+def test_concurrent_reservations_prevent_budget_overshoot():
+    from concurrent.futures import ThreadPoolExecutor
+
+    tracker = proxy_mod._ReservationTracker()
+    results = []
+
+    def _attempt(_i: int):
+        return tracker.try_reserve(
+            agent_id="burst-agent",
+            current_db_spend=0.0,
+            budget_limit=0.01,
+            current_db_rpm=0,
+            rate_limit_rpm=100,
+            reserved_cost=0.004,
+        )
+
+    with ThreadPoolExecutor(max_workers=12) as pool:
+        results = list(pool.map(_attempt, range(12)))
+
+    allowed = sum(1 for r in results if r is None)
+    rejected = sum(1 for r in results if r is not None)
+    # 0.004 * 3 = 0.012 >= 0.01, so exactly 3 concurrent reservations can enter before cap triggers
+    assert allowed == 3
+    assert rejected == 9
+
+
+

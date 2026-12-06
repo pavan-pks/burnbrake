@@ -88,10 +88,22 @@ export default function CallLogTable({ calls }: CallLogTableProps) {
                     <span className="block truncate">{call.prompt}</span>
                   </td>
                   <td className="numeric whitespace-nowrap py-4 pr-6 font-mono text-[14px] leading-[20px] text-muted">
-                    {call.tokens_in} / {call.tokens_out}
+                    {call.is_blocked ? (
+                      <span className="font-sans text-[12px] font-medium text-signal">
+                        Blocked (429)
+                      </span>
+                    ) : (
+                      `${call.tokens_in} / ${call.tokens_out}`
+                    )}
                   </td>
                   <td className="numeric whitespace-nowrap py-4 pr-6 font-mono text-[14px] leading-[20px] text-ink">
-                    {formatCost(call.cost_usd)}
+                    {call.is_blocked ? (
+                      <span className="text-signal">
+                        Saved {formatCost(call.saved_usd)}
+                      </span>
+                    ) : (
+                      formatCost(call.cost_usd)
+                    )}
                   </td>
                   <td className="py-2 text-right">
                     <button
@@ -197,14 +209,26 @@ function InspectDialog({
           </div>
           <div>
             <dt className="sr-only">Tokens</dt>
-            <dd className="numeric font-mono text-[14px] leading-[20px] text-muted">
-              {call.tokens_in} in / {call.tokens_out} out
+            <dd
+              className={`numeric font-mono text-[14px] leading-[20px] ${
+                call.is_blocked ? "text-signal" : "text-muted"
+              }`}
+            >
+              {call.is_blocked
+                ? "Blocked (HTTP 429)"
+                : `${call.tokens_in} in / ${call.tokens_out} out`}
             </dd>
           </div>
           <div>
             <dt className="sr-only">Cost</dt>
-            <dd className="numeric font-mono text-[14px] leading-[20px] text-muted">
-              {formatCost(call.cost_usd)}
+            <dd
+              className={`numeric font-mono text-[14px] leading-[20px] ${
+                call.is_blocked ? "text-signal" : "text-muted"
+              }`}
+            >
+              {call.is_blocked
+                ? `$0.0000 billed (${formatCost(call.saved_usd)} saved)`
+                : formatCost(call.cost_usd)}
             </dd>
           </div>
           <div>

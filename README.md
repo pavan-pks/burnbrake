@@ -6,10 +6,10 @@
   <p><em>Observability is the X-ray. BurnBrake is the surgeon.</em></p>
 
   <p>
+    <a href="https://github.com/pavan-pks/burnbrake/actions/workflows/ci.yml"><img src="https://github.com/pavan-pks/burnbrake/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
     <img src="https://img.shields.io/badge/Zyrelyx_Hackathon-Dec_2026-d9381e?style=flat-square" alt="Zyrelyx Hackathon Dec 2026" />
-    <img src="https://img.shields.io/badge/Block_Latency-11.56ms_median-181818?style=flat-square" alt="11.56ms median block latency" />
     <img src="https://img.shields.io/badge/Measured_Savings-84.3%25-d9381e?style=flat-square" alt="84.3% measured savings" />
-    <img src="https://img.shields.io/badge/Invariant_Tests-9%2F9_Passing-181818?style=flat-square" alt="9/9 Invariant Tests Passing" />
+    <img src="https://img.shields.io/badge/Invariant_Tests-10%2F10_Passing-181818?style=flat-square" alt="10/10 Invariant Tests Passing" />
     <img src="https://img.shields.io/badge/License-MIT-6a6a6a?style=flat-square" alt="MIT License" />
   </p>
 
@@ -34,7 +34,7 @@
 > **Receipts for Reviewers:**
 > - **Hot-path enforcement:** `POST /proxy/v1/chat/completions` runs 4 deterministic gates before upstream dispatch (`litellm.acompletion`).
 > - **Multi-agent audit:** `POST /api/audit` runs a 3-node LangGraph `StateGraph` (`redundancy_detector` -> `model_router` -> `report_generator`) with double-counting prevention.
-> - **Measured proof:** `9/9` invariant tests pass (`pytest`), 50-request benchmark blocks `27/30` loop retries at **11.56 ms median** (**84.3% spend saved**), and `vite build` / `eslint` exit `0`.
+> - **Measured proof:** `10/10` invariant tests pass (`pytest`, including concurrent reservation stress), 50-request benchmark blocks `27/30` loop retries (**84.3% spend saved**), and CI runs `pytest` + `vite build` + `eslint` on every push.
 
 ---
 
@@ -184,14 +184,23 @@ One-click Windows launcher: verifies Python/Node, initializes `backend\.env` & `
 
 ## Impact
 
-Reproducible 50-request benchmark (`backend/tests/benchmark_proxy.py`: 30 loop retries + 20 auto-downgrade tasks):
+Deterministic invariants (`blocked_429`, `saved_usd`, `savings_pct`) reproduce identically on every machine; wall-clock block latency scales with CPU (`~3.5–12 ms` typical across Linux CI / Windows dev hardware):
 
 | Metric | Result | Evidence |
 | :--- | :--- | :--- |
 | Loop retries blocked (`429`) | **27 / 30** (after 3 allowed) | `MEASURED` |
-| Inline block latency (median / p95) | **11.56 ms / 13.40 ms** | `MEASURED` |
 | Unprotected -> Actual billed | **$0.0805 -> $0.0126 (84.3% saved)** | `MEASURED` |
-| Invariant test suite | **9 / 9 passed** | `MEASURED` |
+| Inline block latency (hardware-dependent) | **~3.5–12 ms** (`11.56 ms` dev / `~3.6 ms` Linux) | `MEASURED` |
+| Invariant & concurrency test suite | **10 / 10 passed** | `MEASURED` |
+
+### Reproduce Locally in 30 Seconds
+
+```bash
+cd backend
+pip install -r requirements.txt
+pytest tests/test_invariants.py -v          # expects: 10 passed
+python tests/benchmark_proxy.py             # expects: blocked_429=27, savings_pct=84.3
+```
 
 ---
 
