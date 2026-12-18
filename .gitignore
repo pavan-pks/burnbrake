@@ -22,6 +22,8 @@ build/
 
 # Node / Next.js / Frontend
 node_modules/
+test-results/
+playwright-report/
 .next/
 out/
 .vercel/
