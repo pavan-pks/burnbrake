@@ -144,11 +144,43 @@ def _is_low_complexity_prompt(prompt_text: str, body: ChatCompletionRequest) -> 
     return not any(sig in lowered for sig in heavy_signals)
 
 
+MODEL_PRICING_PER_1M: list[tuple[str, tuple[float, float]]] = [
+    ("claude-3-5-sonnet", (3.00, 15.00)),
+    ("claude-3.5-sonnet", (3.00, 15.00)),
+    ("claude-3-5-haiku", (0.80, 4.00)),
+    ("claude-3.5-haiku", (0.80, 4.00)),
+    ("gpt-4o-mini", (0.15, 0.60)),
+    ("gpt-4o", (2.50, 10.00)),
+    ("gemini-2.5-pro", (1.25, 10.00)),
+    ("gemini-2.5-flash", (0.15, 0.60)),
+    ("gemini-3.5-flash-lite", (0.10, 0.40)),
+]
+
+
 def compute_simulated_cost(model_name: str, tokens_in: int, tokens_out: int) -> float:
-    """Compute simulated USD cost for a model tier (pricing_simulated=True)."""
+    """Compute per-model USD cost from BurnBrake's pricing catalog."""
+    lowered = (model_name or "").lower()
+    for needle, (in_rate, out_rate) in MODEL_PRICING_PER_1M:
+        if needle in lowered:
+            return (tokens_in * in_rate / 1_000_000.0) + (tokens_out * out_rate / 1_000_000.0)
     if _is_cheap_model(model_name):
         return (tokens_in * 0.15 / 1_000_000.0) + (tokens_out * 0.60 / 1_000_000.0)
     return (tokens_in * 2.50 / 1_000_000.0) + (tokens_out * 10.00 / 1_000_000.0)
+
+
+def _needs_frontier_fallback(body: ChatCompletionRequest, provider_result: dict[str, Any]) -> bool:
+    """Check if a downgraded model output failed structural JSON or required tool-call rules."""
+    if body.response_format and str(body.response_format.get("type") or "").lower() == "json_object":
+        raw = str(provider_result.get("content") or "").strip()
+        try:
+            json.loads(raw)
+        except Exception:
+            return True
+    if body.tool_choice == "required":
+        msg = provider_result.get("message") or {}
+        if not msg.get("tool_calls"):
+            return True
+    return False
 
 
 def _extract_caller_api_key(authorization: Optional[str]) -> Optional[str]:
@@ -401,7 +433,9 @@ async def evaluate_policy_and_dispatch(
     event_ts = timestamp or datetime.now(timezone.utc).isoformat()
     guardrails_on = get_workbench_mode()
 
-    def _emit_block(reason: str, error_msg: str) -> tuple[int, dict[str, Any], dict[str, Any]]:
+    def _emit_block(
+        reason: str, error_msg: str, status_code: int = 429
+    ) -> tuple[int, dict[str, Any], dict[str, Any]]:
         if background_tasks is not None:
             background_tasks.add_task(
                 _log_blocked_call,
@@ -425,11 +459,11 @@ async def evaluate_policy_and_dispatch(
                 "saved_usd": round(est_avoided_cost, 6),
                 "status": "blocked",
                 "reason": reason,
-                "log_line": f"BLOCKED — {agent_id} ({body.model}) | {reason} | saved ${est_avoided_cost:.4f}",
+                "log_line": f"BLOCKED ({status_code}) — {agent_id} ({body.model}) | {reason} | saved ${est_avoided_cost:.4f}",
                 "workbench_enabled": guardrails_on,
             }
         )
-        return 429, {"error": error_msg}, {"outcome": "blocked", "reason": reason}
+        return status_code, {"error": error_msg}, {"outcome": "blocked", "reason": reason}
 
     policy = get_policy(agent_id)
     reserved_cost = 0.0
@@ -446,6 +480,22 @@ async def evaluate_policy_and_dispatch(
                 "99.4% loop match (circuit tripped)",
                 "BurnBrake Circuit Breaker: Runaway loop halted for this agent.",
             )
+
+        allowed_purpose = str(policy.get("allowed_purpose") or "").strip()
+        if allowed_purpose:
+            from purpose_guard import evaluate_purpose
+
+            decision = evaluate_purpose(
+                prompt_text,
+                allowed_purpose,
+                embedding_fn=(
+                    (lambda _t: embedding_override)
+                    if embedding_override is not None
+                    else get_embedding
+                ),
+            )
+            if not decision.allowed:
+                return _emit_block(decision.reason, decision.reason, status_code=403)
 
         breaker_enabled = bool(policy.get("breaker_enabled", True))
         if breaker_enabled and _loop_cache.record_and_is_repeat_block(run_id, agent_id, prompt_text):
@@ -487,6 +537,7 @@ async def evaluate_policy_and_dispatch(
     if not litellm_messages:
         litellm_messages = [{"role": "user", "content": "Hello"}]
 
+    fallback_triggered = False
     start_ns = time.perf_counter_ns()
     try:
         if provider_fn is not None:
@@ -499,6 +550,17 @@ async def evaluate_policy_and_dispatch(
                 effective_model=effective_model,
                 caller_api_key=caller_api_key,
             )
+            if downgraded and _needs_frontier_fallback(body, provider_result):
+                fallback_triggered = True
+                downgraded = False
+                effective_model = body.model
+                provider_result = await _default_litellm_provider(
+                    litellm_messages,
+                    body.max_tokens,
+                    body=body,
+                    effective_model=effective_model,
+                    caller_api_key=caller_api_key,
+                )
     finally:
         if guardrails_on and reserved_cost > 0:
             _reservations.release(agent_id, reserved_cost)
@@ -619,6 +681,7 @@ async def evaluate_policy_and_dispatch(
                 "effective_model": effective_model,
                 "pricing_simulated": pricing_simulated,
                 "downgraded": downgraded,
+                "fallback_triggered": fallback_triggered,
                 "workbench_enabled": guardrails_on,
             },
         },
@@ -771,6 +834,18 @@ async def proxy_chat_completions(
     task_id = (x_task_id or "default-task").strip() or "default-task"
     run_id = (x_run_id or "live").strip() or "live"
     caller_api_key = _extract_caller_api_key(authorization)
+
+    if caller_api_key and caller_api_key.startswith("bb_live_"):
+        from vault import authenticate_virtual_key
+
+        resolved = authenticate_virtual_key(caller_api_key)
+        if not resolved:
+            return JSONResponse(
+                status_code=401,
+                content={"error": "Invalid or revoked BurnBrake virtual key"},
+            )
+        agent_id = resolved["agent_id"]
+        caller_api_key = resolved["upstream_api_key"]
 
     if body.stream:
         return await _stream_completion(

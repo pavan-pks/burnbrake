@@ -100,6 +100,7 @@ class PolicyUpdateRequest(BaseModel):
     breaker_enabled: bool = True
     circuit_tripped: Optional[bool] = None
     auto_downgrade: bool = False
+    allowed_purpose: Optional[str] = Field(default=None, max_length=500)
 
 
 @app.get("/")
@@ -186,6 +187,26 @@ def api_agents():
 @app.get("/api/analytics")
 def api_analytics():
     return get_analytics()
+
+
+@app.get("/api/projections")
+def api_projections():
+    from projections import compute_spend_projection
+
+    calls = get_all_calls(limit=200)
+    agents = get_all_agents()
+    total_cap = sum(float(a.get("budget_limit_usd") or 0.0) for a in agents)
+    fleet = compute_spend_projection(calls, budget_limit_usd=total_cap)
+
+    by_agent: dict[str, dict[str, Any]] = {}
+    for agent in agents:
+        aid = str(agent["agent_id"])
+        agent_calls = [c for c in calls if str(c.get("agent_id")) == aid]
+        by_agent[aid] = compute_spend_projection(
+            agent_calls,
+            budget_limit_usd=float(agent.get("budget_limit_usd") or 0.0),
+        )
+    return {"fleet": fleet, "by_agent": by_agent}
 
 
 @app.post("/api/demo/trigger", dependencies=[Depends(require_operator_key)])
@@ -325,6 +346,7 @@ def api_put_policy(agent_id: str, body: PolicyUpdateRequest):
         breaker_enabled=body.breaker_enabled,
         circuit_tripped=body.circuit_tripped,
         auto_downgrade=body.auto_downgrade,
+        allowed_purpose=body.allowed_purpose,
     )
     broker.publish(
         {
@@ -387,3 +409,61 @@ def api_reset_policy(agent_id: str):
         }
     )
     return {"status": "reset", "agent_id": agent_id}
+
+
+class CredentialCreateRequest(BaseModel):
+    label: str = Field(..., min_length=1, max_length=100)
+    provider: str = Field(..., min_length=2, max_length=40)
+    api_key: str = Field(..., min_length=4, max_length=500)
+
+
+class VirtualKeyCreateRequest(BaseModel):
+    agent_id: str = Field(..., min_length=1, max_length=100)
+    credential_id: int = Field(..., ge=1)
+    label: str = Field(default="", max_length=100)
+
+
+@app.get("/api/credentials", dependencies=[Depends(require_operator_key)])
+def api_list_credentials():
+    from vault import list_credentials
+
+    return {"credentials": list_credentials()}
+
+
+@app.post("/api/credentials", dependencies=[Depends(require_operator_key)])
+def api_create_credential(body: CredentialCreateRequest):
+    from vault import create_credential
+
+    return create_credential(body.label, body.provider, body.api_key)
+
+
+@app.delete("/api/credentials/{credential_id}", dependencies=[Depends(require_operator_key)])
+def api_delete_credential(credential_id: int):
+    from vault import delete_credential
+
+    if not delete_credential(credential_id):
+        raise HTTPException(status_code=404, detail="Credential not found")
+    return {"status": "deleted", "id": credential_id}
+
+
+@app.get("/api/keys", dependencies=[Depends(require_operator_key)])
+def api_list_virtual_keys():
+    from vault import list_virtual_keys
+
+    return {"keys": list_virtual_keys()}
+
+
+@app.post("/api/keys", dependencies=[Depends(require_operator_key)])
+def api_create_virtual_key(body: VirtualKeyCreateRequest):
+    from vault import issue_virtual_key
+
+    return issue_virtual_key(body.agent_id, body.credential_id, body.label)
+
+
+@app.delete("/api/keys/{key_id}", dependencies=[Depends(require_operator_key)])
+def api_revoke_virtual_key(key_id: int):
+    from vault import revoke_virtual_key
+
+    if not revoke_virtual_key(key_id):
+        raise HTTPException(status_code=404, detail="Virtual key not found")
+    return {"status": "revoked", "id": key_id}

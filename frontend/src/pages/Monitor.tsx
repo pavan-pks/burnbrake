@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import AgentBudgetChart from "@/components/AgentBudgetChart";
 import BurnPreventedChart from "@/components/BurnPreventedChart";
@@ -7,12 +7,14 @@ import LiveFirewallLog from "@/components/LiveFirewallLog";
 import SpendTicker from "@/components/SpendTicker";
 import { IconBolt } from "@/components/icons";
 import {
+  getProjections,
   resetDemo,
   startDemoStream,
   stopDemoStream,
   summarizeReplay,
   triggerDemo,
   type ReplayBreakdown,
+  type SpendProjection,
 } from "@/lib/api";
 import { refreshDashboard, useLiveTelemetry } from "@/lib/liveStore";
 
@@ -40,6 +42,19 @@ export default function MonitorPage() {
   const [speed, setSpeed] = useState<ReplaySpeed>("1x");
   const [run, setRun] = useState<ReplayBreakdown | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [fleetProjection, setFleetProjection] = useState<SpendProjection | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    getProjections()
+      .then((res) => {
+        if (active && res) setFleetProjection(res.fleet);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [calls.length]);
 
   const isEmptyState =
     calls.length === 0 && agents.length === 0 && !continuousRunning;
@@ -190,7 +205,7 @@ export default function MonitorPage() {
         aria-label="Spend summary"
         className="rounded-card border border-hairline bg-surface p-6"
       >
-        <SpendTicker analytics={analytics} />
+        <SpendTicker analytics={analytics} projection={fleetProjection} />
       </section>
 
       {actionError && (

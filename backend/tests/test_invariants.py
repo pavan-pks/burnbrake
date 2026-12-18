@@ -82,6 +82,7 @@ class InMemoryFakeDB:
                 "circuit_open": False,
                 "auto_downgrade": False,
                 "blocked_calls": 0,
+                "allowed_purpose": "",
             }
         return dict(self.policies[agent_id])
 
@@ -95,6 +96,7 @@ class InMemoryFakeDB:
         circuit_tripped,
         auto_downgrade: bool,
         run_id: str = "live",
+        allowed_purpose=None,
     ) -> dict:
         existing = self.get_policy(agent_id)
         tripped = True if existing["circuit_tripped"] else bool(circuit_tripped)
@@ -109,6 +111,11 @@ class InMemoryFakeDB:
             "circuit_open": tripped,
             "auto_downgrade": bool(auto_downgrade),
             "blocked_calls": existing["blocked_calls"],
+            "allowed_purpose": (
+                existing.get("allowed_purpose", "")
+                if allowed_purpose is None
+                else str(allowed_purpose).strip()
+            ),
         }
         return dict(self.policies[agent_id])
 

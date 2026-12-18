@@ -627,7 +627,8 @@ def get_policy(agent_id: str) -> dict[str, Any]:
                     COALESCE(breaker_enabled, TRUE) AS breaker_enabled,
                     COALESCE(circuit_tripped, circuit_open, FALSE) AS circuit_tripped,
                     COALESCE(auto_downgrade, FALSE) AS auto_downgrade,
-                    COALESCE(blocked_calls, 0)::int AS blocked_calls
+                    COALESCE(blocked_calls, 0)::int AS blocked_calls,
+                    COALESCE(allowed_purpose, '') AS allowed_purpose
                 FROM agent_policies
                 WHERE agent_id = %s;
                 """,
@@ -647,6 +648,7 @@ def get_policy(agent_id: str) -> dict[str, Any]:
             "circuit_open": False,
             "auto_downgrade": get_workbench_mode(),
             "blocked_calls": 0,
+            "allowed_purpose": "",
         }
     tripped = bool(row["circuit_tripped"])
     return {
@@ -660,6 +662,7 @@ def get_policy(agent_id: str) -> dict[str, Any]:
         "circuit_open": tripped,
         "auto_downgrade": bool(row["auto_downgrade"]),
         "blocked_calls": int(row["blocked_calls"]),
+        "allowed_purpose": str(row.get("allowed_purpose") or ""),
     }
 
 
@@ -778,6 +781,7 @@ def upsert_policy(
     circuit_tripped: Optional[bool],
     auto_downgrade: bool,
     run_id: str = "live",
+    allowed_purpose: Optional[str] = None,
 ) -> dict[str, Any]:
     """
     Upsert gateway policy settings for an agent.
@@ -790,9 +794,9 @@ def upsert_policy(
                 """
                 INSERT INTO agent_policies (
                     agent_id, run_id, is_paused, budget_limit_usd, rate_limit_rpm,
-                    breaker_enabled, circuit_tripped, circuit_open, auto_downgrade, updated_at
+                    breaker_enabled, circuit_tripped, circuit_open, auto_downgrade, allowed_purpose, updated_at
                 )
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, NOW())
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, NOW())
                 ON CONFLICT (agent_id)
                 DO UPDATE SET
                     is_paused = EXCLUDED.is_paused,
@@ -808,6 +812,10 @@ def upsert_policy(
                         ELSE EXCLUDED.circuit_tripped
                     END,
                     auto_downgrade = EXCLUDED.auto_downgrade,
+                    allowed_purpose = CASE
+                        WHEN %s IS NULL THEN COALESCE(agent_policies.allowed_purpose, '')
+                        ELSE EXCLUDED.allowed_purpose
+                    END,
                     updated_at = NOW();
                 """,
                 (
@@ -820,6 +828,8 @@ def upsert_policy(
                     incoming_tripped,
                     incoming_tripped,
                     bool(auto_downgrade),
+                    (allowed_purpose or "").strip(),
+                    allowed_purpose,
                 ),
             )
     return get_policy(agent_id)
@@ -950,3 +960,92 @@ def get_latest_report(agent_id: str) -> Optional[dict[str, Any]]:
         "grand_total_usd": float(row["grand_total_usd"] or 0.0),
         "created_at": row["created_at"].isoformat() if row["created_at"] else "",
     }
+
+
+def create_credential(label: str, provider: str, encrypted_key: str, key_hint: str) -> dict[str, Any]:
+    with get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO upstream_credentials (label, provider, encrypted_key, key_hint)
+                VALUES (%s, %s, %s, %s)
+                RETURNING id, label, provider, encrypted_key, key_hint;
+                """,
+                (label, provider, encrypted_key, key_hint),
+            )
+            row = cur.fetchone()
+    return dict(row) if row else {}
+
+
+def list_credentials() -> list[dict[str, Any]]:
+    with get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT id, label, provider, key_hint FROM upstream_credentials ORDER BY id DESC;"
+            )
+            rows = cur.fetchall() or []
+    return [dict(r) for r in rows]
+
+
+def delete_credential(credential_id: int) -> bool:
+    with get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute("DELETE FROM upstream_credentials WHERE id = %s;", (credential_id,))
+            return cur.rowcount > 0
+
+
+def create_virtual_key(
+    key_hash: str, key_prefix: str, agent_id: str, credential_id: int, label: str
+) -> dict[str, Any]:
+    with get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO virtual_keys (key_hash, key_prefix, agent_id, credential_id, label)
+                VALUES (%s, %s, %s, %s, %s)
+                RETURNING id, key_prefix, agent_id, credential_id, label, revoked;
+                """,
+                (key_hash, key_prefix, agent_id, credential_id, label),
+            )
+            row = cur.fetchone()
+    return dict(row) if row else {}
+
+
+def list_virtual_keys() -> list[dict[str, Any]]:
+    with get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT vk.id, vk.key_prefix, vk.agent_id, vk.credential_id,
+                       uc.provider, vk.label, vk.revoked
+                FROM virtual_keys vk
+                JOIN upstream_credentials uc ON uc.id = vk.credential_id
+                ORDER BY vk.id DESC;
+                """
+            )
+            rows = cur.fetchall() or []
+    return [dict(r) for r in rows]
+
+
+def resolve_virtual_key(key_hash: str) -> Optional[dict[str, Any]]:
+    with get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT vk.id, vk.agent_id, vk.revoked, uc.provider, uc.encrypted_key
+                FROM virtual_keys vk
+                JOIN upstream_credentials uc ON uc.id = vk.credential_id
+                WHERE vk.key_hash = %s
+                LIMIT 1;
+                """,
+                (key_hash,),
+            )
+            row = cur.fetchone()
+    return dict(row) if row else None
+
+
+def revoke_virtual_key(key_id: int) -> bool:
+    with get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute("UPDATE virtual_keys SET revoked = TRUE WHERE id = %s;", (key_id,))
+            return cur.rowcount > 0

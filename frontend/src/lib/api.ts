@@ -695,6 +695,7 @@ export type Agent = {
   /** Circuit breaker has fired; the agent is being blocked right now. */
   circuit_tripped: boolean;
   auto_downgrade: boolean;
+  allowed_purpose?: string;
 };
 
 /**
@@ -710,6 +711,7 @@ export type AgentPolicyDraft = {
   rate_limit_rpm: number;
   breaker_enabled: boolean;
   auto_downgrade: boolean;
+  allowed_purpose?: string;
 };
 
 export type AgentPolicyInput = AgentPolicyDraft;
@@ -747,6 +749,7 @@ function normalizeAgent(payload: unknown): Agent {
     breaker_enabled: enabled,
     circuit_tripped: tripped,
     auto_downgrade: Boolean(record.auto_downgrade),
+    allowed_purpose: asString(record.allowed_purpose, ""),
   };
 }
 
@@ -810,6 +813,9 @@ export async function saveAgentPolicy(
         rate_limit_rpm: policy.rate_limit_rpm,
         breaker_enabled: policy.breaker_enabled,
         auto_downgrade: policy.auto_downgrade,
+        ...(policy.allowed_purpose !== undefined
+          ? { allowed_purpose: policy.allowed_purpose }
+          : {}),
       },
     },
   );
@@ -1340,4 +1346,88 @@ function metricsFromCalls(calls: CallRecord[]): MetricsResponse {
     blocked_calls: 0,
     by_agent: [...byAgent.values()].sort((a, b) => b.spend_usd - a.spend_usd),
   };
+}
+
+/* -------------------------------------------------------------------------- */
+/* Virtual Keys, Upstream Credentials & Live Projections                      */
+/* -------------------------------------------------------------------------- */
+
+export type UpstreamCredential = {
+  id: number;
+  label: string;
+  provider: string;
+  key_hint: string;
+};
+
+export type VirtualKey = {
+  id: number;
+  key_prefix: string;
+  agent_id: string;
+  credential_id: number;
+  provider: string;
+  label: string;
+  revoked: boolean;
+};
+
+export type SpendProjection = {
+  current_spend_usd: number;
+  budget_limit_usd: number;
+  remaining_budget_usd: number;
+  burn_rate_per_hour: number;
+  projected_24h_usd: number;
+  projected_30d_usd: number;
+  hours_to_cap_exhaustion: number | null;
+};
+
+export type ProjectionsResponse = {
+  fleet: SpendProjection;
+  by_agent: Record<string, SpendProjection>;
+};
+
+export async function getCredentials(): Promise<UpstreamCredential[]> {
+  const res = await request<{ credentials?: UpstreamCredential[] }>("/api/credentials");
+  return Array.isArray(res.credentials) ? res.credentials : [];
+}
+
+export async function createCredential(input: {
+  label: string;
+  provider: string;
+  api_key: string;
+}): Promise<UpstreamCredential> {
+  return request<UpstreamCredential>("/api/credentials", {
+    method: "POST",
+    body: input,
+  });
+}
+
+export async function deleteCredential(id: number): Promise<void> {
+  await request<unknown>(`/api/credentials/${id}`, { method: "DELETE" });
+}
+
+export async function getVirtualKeys(): Promise<VirtualKey[]> {
+  const res = await request<{ keys?: VirtualKey[] }>("/api/keys");
+  return Array.isArray(res.keys) ? res.keys : [];
+}
+
+export async function issueVirtualKey(input: {
+  agent_id: string;
+  credential_id: number;
+  label?: string;
+}): Promise<VirtualKey & { key: string }> {
+  return request<VirtualKey & { key: string }>("/api/keys", {
+    method: "POST",
+    body: {
+      agent_id: input.agent_id,
+      credential_id: input.credential_id,
+      label: input.label ?? "",
+    },
+  });
+}
+
+export async function revokeVirtualKey(id: number): Promise<void> {
+  await request<unknown>(`/api/keys/${id}`, { method: "DELETE" });
+}
+
+export async function getProjections(): Promise<ProjectionsResponse | null> {
+  return requestOptional<ProjectionsResponse>("/api/projections");
 }

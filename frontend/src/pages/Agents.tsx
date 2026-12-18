@@ -1,6 +1,13 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import ConnectAgentPanel from "@/components/ConnectAgentPanel";
-import { resetPolicy, saveAgentPolicy, type Agent } from "@/lib/api";
+import VirtualKeysPanel from "@/components/VirtualKeysPanel";
+import {
+  getProjections,
+  resetPolicy,
+  saveAgentPolicy,
+  type Agent,
+  type SpendProjection,
+} from "@/lib/api";
 import { refreshDashboard, useLiveTelemetry } from "@/lib/liveStore";
 
 export default function AgentsPage() {
@@ -9,12 +16,23 @@ export default function AgentsPage() {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [budgetInput, setBudgetInput] = useState("1.00");
   const [rpmInput, setRpmInput] = useState("30");
+  const [purposeInput, setPurposeInput] = useState("");
+  const [projByAgent, setProjByAgent] = useState<Record<string, SpendProjection>>({});
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    getProjections()
+      .then((res) => {
+        if (res) setProjByAgent(res.by_agent);
+      })
+      .catch(() => {});
+  }, [agents.length]);
 
   const startEdit = (agent: Agent) => {
     setEditingId(agent.agent_id);
     setBudgetInput(agent.budget_limit_usd.toFixed(2));
     setRpmInput(String(agent.rate_limit_rpm));
+    setPurposeInput(agent.allowed_purpose ?? "");
     setError(null);
   };
 
@@ -28,6 +46,7 @@ export default function AgentsPage() {
         rate_limit_rpm: Math.max(1, Number(rpmInput) || 30),
         breaker_enabled: agent.breaker_enabled,
         auto_downgrade: agent.auto_downgrade,
+        allowed_purpose: purposeInput.trim(),
       });
       await refreshDashboard();
       setEditingId(null);
@@ -103,6 +122,8 @@ export default function AgentsPage() {
 
       <ConnectAgentPanel />
 
+      <VirtualKeysPanel agents={agents} />
+
       {agents.length > 0 && (
         <section aria-labelledby="policy-matrix-heading" className="space-y-4">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -128,6 +149,8 @@ export default function AgentsPage() {
                 <tr className="border-b border-hairline text-[12px] text-muted">
                   <th className="px-4 py-3 font-medium">Agent</th>
                   <th className="px-4 py-3 font-medium">Spend / Cap</th>
+                  <th className="px-4 py-3 font-medium">Projected 24h</th>
+                  <th className="px-4 py-3 font-medium">Allowed purpose</th>
                   <th className="px-4 py-3 font-medium">RPM limit</th>
                   <th className="px-4 py-3 font-medium">Calls</th>
                   <th className="px-4 py-3 font-medium">State</th>
@@ -175,6 +198,31 @@ export default function AgentsPage() {
                               / ${agent.budget_limit_usd.toFixed(2)}
                             </span>
                           </>
+                        )}
+                      </td>
+                      <td className="numeric px-4 py-3 font-mono text-[12px] text-muted">
+                        {projByAgent[agent.agent_id]
+                          ? `$${projByAgent[agent.agent_id].projected_24h_usd.toFixed(2)}${
+                              projByAgent[agent.agent_id].hours_to_cap_exhaustion !== null
+                                ? ` (${projByAgent[agent.agent_id].hours_to_cap_exhaustion?.toFixed(1)}h)`
+                                : ""
+                            }`
+                          : "—"}
+                      </td>
+                      <td className="max-w-[200px] px-4 py-3 text-[12px] text-muted">
+                        {isEditing ? (
+                          <input
+                            type="text"
+                            aria-label={`Allowed purpose for ${agent.agent_id}`}
+                            placeholder="Any purpose"
+                            value={purposeInput}
+                            onChange={(e) => setPurposeInput(e.target.value)}
+                            className="w-44 rounded-md border border-hairline bg-paper px-2 py-1 text-[12px] text-ink"
+                          />
+                        ) : (
+                          <span className="block truncate" title={agent.allowed_purpose || "Unrestricted"}>
+                            {agent.allowed_purpose || "Unrestricted"}
+                          </span>
                         )}
                       </td>
                       <td className="numeric px-4 py-3 font-mono text-ink">
