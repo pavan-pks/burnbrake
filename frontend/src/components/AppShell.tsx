@@ -7,26 +7,12 @@ import { toggleWorkbenchMode, useLiveTelemetry } from "@/lib/liveStore";
 
 const NAV_GROUPS = [
   {
-    title: "Command center",
+    title: "Control center",
     items: [
       { href: "/", label: "Live monitor" },
-      { href: "/agents", label: "Agents and budgets" },
-      { href: "/routing", label: "Routing pipeline" },
-    ],
-  },
-  {
-    title: "Diagnostics",
-    items: [
-      { href: "/audit", label: "Cost audit" },
-      { href: "/report", label: "Autopsy report" },
-    ],
-  },
-  {
-    title: "Reference",
-    items: [
-      { href: "/tutorial", label: "Tutorial" },
-      { href: "/docs", label: "SDK and API docs" },
-      { href: "/about", label: "Models and thesis" },
+      { href: "/agents", label: "Agents & keys" },
+      { href: "/routing", label: "Proxy sandbox" },
+      { href: "/audit", label: "Cost autopsy" },
     ],
   },
 ] as const;
