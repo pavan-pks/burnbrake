@@ -165,9 +165,9 @@ textarea {
 }
 
 .sidebar-link.active {
-  background: var(--surface);
-  color: var(--ink);
-  border-color: var(--border-strong);
+  background: var(--neon-cyan-soft);
+  color: var(--neon-cyan);
+  border-color: var(--border-cyan);
 }
 
 .sidebar-foot {
@@ -189,7 +189,7 @@ textarea {
   top: 0;
   z-index: 30;
   background: var(--topbar-bg);
-  backdrop-filter: blur(8px);
+  backdrop-filter: blur(12px);
   border-bottom: 1px solid var(--border);
   padding: 12px 28px;
   display: flex;
@@ -234,8 +234,9 @@ textarea {
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  padding: 20px 24px;
-  transition: border-color 160ms ease;
+  padding: 20px 22px;
+  box-shadow: var(--shadow-card);
+  transition: border-color 160ms ease, background-color 160ms ease;
 }
 
 .card:hover {
@@ -243,14 +244,27 @@ textarea {
 }
 
 .metric-card {
-  background: var(--surface);
+  position: relative;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.025), transparent), var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  padding: 20px;
+  padding: 18px 20px;
+  box-shadow: var(--shadow-card);
+  overflow: hidden;
 }
 
-.metric-card.lime .metric-value { color: var(--neon-lime); }
-.metric-card.coral .metric-value { color: var(--neon-coral); }
+.metric-card::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 2px;
+  background: var(--accent, var(--border-strong));
+  opacity: 0.9;
+}
+
+.metric-card.cyan { --accent: var(--neon-cyan); }
+.metric-card.lime { --accent: var(--neon-lime); }
+.metric-card.coral { --accent: var(--neon-coral); }
 
 .metric-label {
   font-size: 0.78rem;
@@ -357,16 +371,14 @@ textarea {
 }
 
 .btn-cyan {
-  background: var(--ink);
-  border-color: var(--ink);
-  color: var(--bg);
-  font-weight: 500;
+  background: var(--neon-cyan);
+  border-color: var(--neon-cyan);
+  color: #061018;
+  font-weight: 600;
 }
 
 .btn-cyan:hover:not(:disabled) {
-  background: var(--neon-cyan);
-  border-color: var(--neon-cyan);
-  color: #ffffff;
+  filter: brightness(1.08);
 }
 
 .btn-coral {
@@ -376,7 +388,6 @@ textarea {
 }
 
 .btn-coral:hover:not(:disabled) {
-  background: var(--neon-coral-soft);
   border-color: var(--neon-coral);
 }
 
@@ -438,26 +449,26 @@ textarea {
 
 .pill-cyan {
   background: var(--neon-cyan-soft);
-  border-color: var(--border-cyan);
-  color: var(--neon-cyan);
+  border-color: #f2cabd;
+  color: #a44d31;
 }
 
 .pill-lime {
   background: var(--neon-lime-soft);
-  border-color: var(--border-lime);
+  border-color: #bfe0c8;
   color: var(--neon-lime);
 }
 
 .pill-coral {
   background: var(--neon-coral-soft);
-  border-color: var(--border-coral);
+  border-color: #f5c2c2;
   color: var(--neon-coral);
 }
 
 .alert-error {
   padding: 10px 14px;
   border-radius: var(--radius-sm);
-  border: 1px solid var(--border-coral);
+  border: 1px solid #f5c2c2;
   background: var(--neon-coral-soft);
   color: var(--neon-coral);
   font-size: 0.85rem;
@@ -466,7 +477,7 @@ textarea {
 .alert-ok {
   padding: 10px 14px;
   border-radius: var(--radius-sm);
-  border: 1px solid var(--border-lime);
+  border: 1px solid #bfe0c8;
   background: var(--neon-lime-soft);
   color: var(--neon-lime);
   font-size: 0.85rem;
@@ -505,7 +516,7 @@ tbody td {
 }
 
 tbody tr:hover td {
-  background: var(--surface-hover);
+  background: rgba(255, 255, 255, 0.02);
 }
 
 tbody tr:last-child td {

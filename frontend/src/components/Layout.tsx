@@ -23,7 +23,7 @@ function readInitialTheme(): ThemeMode {
   } catch {
     // ignore storage access issues
   }
-  return "light";
+  return "dark";
 }
 
 const NAV_ITEMS = [
