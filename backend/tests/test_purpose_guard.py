@@ -76,6 +76,7 @@ def test_off_scope_prompt_is_hard_blocked_with_403_and_logged(monkeypatch):
         assert off_res.status_code == 403
         assert "off_scope" in str(off_res.json()).lower() or "purpose" in str(off_res.json()).lower()
         assert db.calls[-1]["is_blocked"] is True
+        assert "OFF_SCOPE" in db.calls[-1].get("block_reason", "")
         assert db.calls[-1]["saved_usd"] > 0
 
 

@@ -89,8 +89,13 @@ export default function CallLogTable({ calls }: CallLogTableProps) {
                   </td>
                   <td className="numeric whitespace-nowrap py-4 pr-6 font-mono text-[14px] leading-[20px] text-muted">
                     {call.is_blocked ? (
-                      <span className="font-sans text-[12px] font-medium text-signal">
-                        Blocked (429)
+                      <span
+                        className="font-sans text-[12px] font-medium text-signal"
+                        title={call.block_reason || undefined}
+                      >
+                        {call.block_reason?.includes("OFF_SCOPE")
+                          ? "Blocked (403)"
+                          : "Blocked (429)"}
                       </span>
                     ) : (
                       `${call.tokens_in} / ${call.tokens_out}`

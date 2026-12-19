@@ -123,13 +123,13 @@ def insert_call(call_data: dict[str, Any]) -> int:
         INSERT INTO llm_calls (
             run_id, agent_id, task_id, prompt, response,
             model, requested_model, served_model, pricing_simulated,
-            tokens_in, tokens_out, cost_usd, unprotected_cost_usd, saved_usd, is_blocked,
+            tokens_in, tokens_out, cost_usd, unprotected_cost_usd, saved_usd, is_blocked, block_reason,
             latency_ms, embedding, timestamp
         )
         VALUES (
             %s, %s, %s, %s, %s,
             %s, %s, %s, %s,
-            %s, %s, %s, %s, %s, %s,
+            %s, %s, %s, %s, %s, %s, %s,
             %s, %s::vector, COALESCE(%s::timestamptz, NOW())
         )
         RETURNING id;
@@ -158,6 +158,7 @@ def insert_call(call_data: dict[str, Any]) -> int:
         unprotected_cost_usd,
         saved_usd,
         bool(call_data.get("is_blocked", False)),
+        str(call_data.get("block_reason") or ""),
         int(call_data.get("latency_ms", 0)),
         vector_literal,
         call_data.get("timestamp"),
@@ -436,6 +437,7 @@ def get_all_calls(limit: int = 30) -> list[dict[str, Any]]:
                     COALESCE(unprotected_cost_usd, cost_usd + COALESCE(saved_usd, 0.0), 0.0)::float AS unprotected_cost_usd,
                     COALESCE(saved_usd, 0.0)::float AS saved_usd,
                     COALESCE(is_blocked, FALSE) AS is_blocked,
+                    COALESCE(block_reason, '') AS block_reason,
                     latency_ms,
                     timestamp
                 FROM llm_calls
@@ -463,6 +465,7 @@ def get_all_calls(limit: int = 30) -> list[dict[str, Any]]:
             "unprotected_cost_usd": float(r["unprotected_cost_usd"] or 0.0),
             "saved_usd": float(r["saved_usd"] or 0.0),
             "is_blocked": bool(r["is_blocked"]),
+            "block_reason": str(r["block_reason"]),
             "latency_ms": int(r["latency_ms"] or 0),
             "timestamp": r["timestamp"].isoformat() if r["timestamp"] else "",
         }
@@ -536,6 +539,7 @@ def get_calls_for_agent(agent_id: str, lookback_hours: int = 24) -> list[dict[st
                     tokens_out,
                     cost_usd,
                     COALESCE(is_blocked, FALSE) AS is_blocked,
+                    COALESCE(block_reason, '') AS block_reason,
                     latency_ms,
                     timestamp
                 FROM llm_calls
@@ -563,6 +567,7 @@ def get_calls_for_agent(agent_id: str, lookback_hours: int = 24) -> list[dict[st
             "tokens_out": int(r["tokens_out"] or 0),
             "cost_usd": float(r["cost_usd"] or 0.0),
             "is_blocked": bool(r["is_blocked"]),
+            "block_reason": str(r["block_reason"]),
             "latency_ms": int(r["latency_ms"] or 0),
             "timestamp": r["timestamp"].isoformat() if r["timestamp"] else "",
         }

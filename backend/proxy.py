@@ -236,6 +236,7 @@ def _log_blocked_call(
     saved_usd: float,
     latency_ms: int,
     timestamp: Optional[str],
+    block_reason: str = "",
 ) -> None:
     """Persist blocked call and increment blocked_calls counter."""
     try:
@@ -257,6 +258,7 @@ def _log_blocked_call(
                 "unprotected_cost_usd": round(unprotected_cost_usd, 8),
                 "saved_usd": round(saved_usd, 8),
                 "is_blocked": True,
+                "block_reason": block_reason,
                 "latency_ms": latency_ms,
                 "embedding": None,
                 "timestamp": timestamp,
@@ -444,12 +446,12 @@ async def evaluate_policy_and_dispatch(
             background_tasks.add_task(
                 _log_blocked_call,
                 run_id, agent_id, task_id, prompt_text, body.model,
-                est_avoided_cost, est_avoided_cost, blocked_latency, timestamp,
+                est_avoided_cost, est_avoided_cost, blocked_latency, timestamp, reason,
             )
         else:
             _log_blocked_call(
                 run_id, agent_id, task_id, prompt_text, body.model,
-                est_avoided_cost, est_avoided_cost, blocked_latency, timestamp,
+                est_avoided_cost, est_avoided_cost, blocked_latency, timestamp, reason,
             )
         broker.publish(
             {

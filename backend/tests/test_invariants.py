@@ -62,6 +62,7 @@ class InMemoryFakeDB:
             ),
             "saved_usd": float(call_data.get("saved_usd", 0.0)),
             "is_blocked": bool(call_data.get("is_blocked", False)),
+            "block_reason": str(call_data.get("block_reason") or ""),
             "latency_ms": int(call_data.get("latency_ms", 0)),
             "embedding": call_data.get("embedding"),
             "timestamp": call_data.get("timestamp") or "2026-12-05T12:00:00+00:00",

@@ -43,8 +43,9 @@ export type CallRecord = {
   unprotected_cost_usd: number;
   /** Spend the gateway prevented on this call (estimated for blocked calls). */
   saved_usd: number;
-  /** True when the gateway refused the call (429) instead of proxying it. */
+  /** True when the gateway refused the call (403/429) instead of proxying it. */
   is_blocked: boolean;
+  block_reason?: string;
   latency_ms: number;
   timestamp: string;
 };
@@ -303,6 +304,7 @@ function normalizeCall(payload: unknown): CallRecord {
     ),
     saved_usd: asNumber(record.saved_usd),
     is_blocked: Boolean(record.is_blocked),
+    block_reason: asString(record.block_reason),
     latency_ms: asNumber(record.latency_ms),
     timestamp: asString(record.timestamp),
   };

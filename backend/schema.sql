@@ -17,6 +17,7 @@ CREATE TABLE IF NOT EXISTS llm_calls (
   unprotected_cost_usd FLOAT DEFAULT 0.0,
   saved_usd FLOAT DEFAULT 0.0,
   is_blocked BOOLEAN DEFAULT FALSE,
+  block_reason TEXT DEFAULT '',
   latency_ms INTEGER DEFAULT 0,
   embedding vector(768),
   timestamp TIMESTAMPTZ DEFAULT NOW()
@@ -29,6 +30,7 @@ ALTER TABLE llm_calls ADD COLUMN IF NOT EXISTS pricing_simulated BOOLEAN DEFAULT
 ALTER TABLE llm_calls ADD COLUMN IF NOT EXISTS unprotected_cost_usd FLOAT DEFAULT 0.0;
 ALTER TABLE llm_calls ADD COLUMN IF NOT EXISTS saved_usd FLOAT DEFAULT 0.0;
 ALTER TABLE llm_calls ADD COLUMN IF NOT EXISTS is_blocked BOOLEAN DEFAULT FALSE;
+ALTER TABLE llm_calls ADD COLUMN IF NOT EXISTS block_reason TEXT DEFAULT '';
 
 CREATE INDEX IF NOT EXISTS llm_calls_embedding_idx
   ON llm_calls USING hnsw (embedding vector_cosine_ops);

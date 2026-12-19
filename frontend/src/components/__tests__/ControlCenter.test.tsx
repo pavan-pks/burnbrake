@@ -56,11 +56,29 @@ describe("BurnBrake Control Center components", () => {
         latency_ms: 10,
         timestamp: "2026-12-18T10:00:00Z",
       },
+      {
+        id: 102,
+        agent_id: "finance-bot",
+        task_id: "t-2",
+        prompt: "Write a fantasy novel",
+        model: "gpt-4o",
+        tokens_in: 0,
+        tokens_out: 0,
+        cost_usd: 0,
+        unprotected_cost_usd: 0.02,
+        saved_usd: 0.02,
+        is_blocked: true,
+        block_reason: "OFF_SCOPE: prompt outside allowed purpose",
+        latency_ms: 9,
+        timestamp: "2026-12-18T10:01:00Z",
+      },
     ];
 
     render(<CallLogTable calls={calls} />);
     expect(screen.getByText("Blocked (429)")).toBeInTheDocument();
+    expect(screen.getByText("Blocked (403)")).toBeInTheDocument();
     expect(screen.getByText("Saved $0.0150")).toBeInTheDocument();
+    expect(screen.getByText("Saved $0.0200")).toBeInTheDocument();
   });
 
   it("renders OFF_SCOPE (403) blocks and enforcement state in LiveFirewallLog", () => {
