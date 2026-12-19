@@ -9,13 +9,10 @@ body {
   margin: 0;
   padding: 0;
   background-color: var(--bg);
-  background-image:
-    radial-gradient(ellipse 70% 45% at 75% -5%, rgba(34, 211, 238, 0.09), transparent 60%),
-    radial-gradient(ellipse 50% 35% at 15% 10%, rgba(163, 230, 53, 0.05), transparent 55%);
   color: var(--ink);
   font-family: var(--font-sans);
   font-size: 15px;
-  line-height: 1.55;
+  line-height: 1.5;
   overflow-x: clip;
   -webkit-font-smoothing: antialiased;
 }
@@ -40,9 +37,9 @@ h3 {
 }
 
 h1 {
-  font-size: clamp(1.75rem, 2.8vw, 2.5rem);
-  font-weight: 700;
-  line-height: 1.12;
+  font-size: clamp(1.75rem, 2.8vw, 2.4rem);
+  font-weight: 600;
+  line-height: 1.15;
 }
 
 h2 {
@@ -374,15 +371,16 @@ textarea {
 }
 
 .btn-cyan {
-  background: var(--neon-cyan);
-  border-color: var(--neon-cyan);
-  color: #061018;
-  font-weight: 600;
+  background: var(--ink);
+  border-color: var(--ink);
+  color: var(--bg);
+  font-weight: 500;
 }
 
 .btn-cyan:hover:not(:disabled) {
-  background: #67e8f9;
-  border-color: #67e8f9;
+  background: var(--neon-cyan);
+  border-color: var(--neon-cyan);
+  color: #061018;
 }
 
 .btn-coral {

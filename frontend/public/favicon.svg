@@ -1,6 +1,7 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="none">
-  <rect width="32" height="32" rx="6" fill="#171715"/>
-  <path d="M9 16a7 7 0 0 1 11.95-4.95" stroke="#F6F4EF" stroke-width="2.4" stroke-linecap="round"/>
-  <path d="M23 16a7 7 0 0 1-11.95 4.95" stroke="#C83E26" stroke-width="2.4" stroke-linecap="round"/>
-  <line x1="16" y1="7" x2="16" y2="25" stroke="#C83E26" stroke-width="2.2" stroke-linecap="round"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="none">
+  <title>BurnBrake</title>
+  <rect width="256" height="256" rx="56" fill="#090B0F"/>
+  <path d="M128 56A72 72 0 1 0 190.35 164" stroke="#F1F5F9" stroke-width="24" stroke-linecap="round"/>
+  <path d="M190.35 92A72 72 0 0 0 128 56" stroke="#22D3EE" stroke-width="24" stroke-linecap="round"/>
+  <line x1="128" y1="40" x2="128" y2="216" stroke="#FB7185" stroke-width="24" stroke-linecap="round"/>
 </svg>
