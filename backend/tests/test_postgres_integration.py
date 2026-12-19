@@ -34,8 +34,11 @@ def test_postgres_policy_and_virtual_key_lifecycle(pg_db):
     agent_id = f"pg-agent-{uuid.uuid4().hex[:8]}"
     pg_db.upsert_policy(
         agent_id=agent_id,
+        is_paused=False,
         budget_limit_usd=12.5,
-        rpm_limit=45,
+        rate_limit_rpm=45,
+        breaker_enabled=True,
+        circuit_tripped=False,
         auto_downgrade=True,
         allowed_purpose="SQL analytics and read-only reporting",
     )
@@ -43,7 +46,7 @@ def test_postgres_policy_and_virtual_key_lifecycle(pg_db):
     policy = pg_db.get_policy(agent_id)
     assert policy["agent_id"] == agent_id
     assert policy["budget_limit_usd"] == pytest.approx(12.5)
-    assert policy["rpm_limit"] == 45
+    assert policy["rate_limit_rpm"] == 45
     assert policy["allowed_purpose"] == "SQL analytics and read-only reporting"
 
     # Encrypt and store an upstream credential, then issue + resolve + revoke a virtual key
@@ -84,8 +87,11 @@ def test_postgres_pgvector_similarity_and_projections(pg_db):
     agent_id = f"pg-vec-{uuid.uuid4().hex[:8]}"
     pg_db.upsert_policy(
         agent_id=agent_id,
+        is_paused=False,
         budget_limit_usd=10.0,
-        rpm_limit=60,
+        rate_limit_rpm=60,
+        breaker_enabled=True,
+        circuit_tripped=False,
         auto_downgrade=True,
         allowed_purpose="Customer support triage",
     )
