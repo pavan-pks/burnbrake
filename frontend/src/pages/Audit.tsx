@@ -22,8 +22,6 @@ import {
   type ReportRecord,
 } from "@/lib/api";
 
-type StageStatus = "idle" | "running" | "done";
-
 function usd(v: number): string {
   return `$${Number.isFinite(v) ? v.toFixed(4) : "0.0000"}`;
 }
@@ -31,11 +29,6 @@ function usd(v: number): string {
 export default function Audit() {
   const [agents, setAgents] = useState<AgentPolicy[]>([]);
   const [agentId, setAgentId] = useState("");
-  const [stageState, setStageState] = useState<[StageStatus, StageStatus, StageStatus]>([
-    "idle",
-    "idle",
-    "idle",
-  ]);
   const [audit, setAudit] = useState<AuditResponse | null>(null);
   const [report, setReport] = useState<ReportRecord | null>(null);
   const [running, setRunning] = useState(false);
@@ -66,24 +59,17 @@ export default function Audit() {
     setError(null);
     setNotice(null);
     setApplied(false);
-    setStageState(["running", "idle", "idle"]);
-
-    const t1 = setTimeout(() => setStageState(["done", "running", "idle"]), 350);
-    const t2 = setTimeout(() => setStageState(["done", "done", "running"]), 750);
 
     try {
       const res = await runAudit(agentId, 24);
       setAudit(res);
       const latest = await getLatestReport(agentId).catch(() => null);
       if (latest) setReport(latest);
-      setStageState(["done", "done", "done"]);
-      setNotice(`Completed 3-node LangGraph audit for ${agentId}`);
+      const msLabel = res.trace ? ` in ${res.trace.total_ms.toFixed(1)} ms` : "";
+      setNotice(`Completed 3-node LangGraph audit for ${agentId}${msLabel}`);
     } catch (err) {
-      setStageState(["idle", "idle", "idle"]);
       setError(err instanceof Error ? err.message : "Audit failed");
     } finally {
-      clearTimeout(t1);
-      clearTimeout(t2);
       setRunning(false);
     }
   };
@@ -101,7 +87,7 @@ export default function Audit() {
   };
 
   const onDownloadMd = () => {
-    const md = report?.markdown || audit?.report_markdown || "";
+    const md = audit?.report_output?.markdown || report?.markdown || "";
     if (!md) return;
     const blob = new Blob([md], { type: "text/markdown;charset=utf-8" });
     const url = URL.createObjectURL(blob);
@@ -125,32 +111,37 @@ export default function Audit() {
 
   const loopWaste = audit?.redundancy_output.total_waste_usd ?? report?.total_waste_usd ?? 0;
   const overspend = audit?.router_output.total_overspend_usd ?? report?.total_overspend_usd ?? 0;
-  const recoverable = report?.grand_total_usd ?? audit?.grand_total_usd ?? loopWaste + overspend;
-  const markdown = report?.markdown || audit?.report_markdown || "";
+  const recoverable =
+    audit?.report_output?.grand_total_usd ?? report?.grand_total_usd ?? loopWaste + overspend;
+  const markdown = audit?.report_output?.markdown || report?.markdown || "";
 
   const wasteChartData = [
     { category: "Duplicate loops", usd: Number(loopWaste.toFixed(4)) },
     { category: "Overprovisioned models", usd: Number(overspend.toFixed(4)) },
   ];
 
+  const traceByNode = new Map(
+    (audit?.trace?.nodes ?? []).map((n) => [n.node, n]),
+  );
+
   const STAGES = [
     {
       num: "01",
+      key: "redundancy_detector",
       name: "Redundancy detector",
       desc: "Scans 24h calls with bounded pgvector cosine similarity to isolate repeated loop pairs.",
-      status: stageState[0],
     },
     {
       num: "02",
+      key: "model_router",
       name: "Complexity router",
       desc: "Scores non-duplicate expensive calls (1-10) via Groq/Gemini without double-counting.",
-      status: stageState[1],
     },
     {
       num: "03",
+      key: "report_generator",
       name: "Report generator",
       desc: "Writes a CFO-ready Markdown brief with dollar impact and recommended policy fixes.",
-      status: stageState[2],
     },
   ];
 
@@ -203,42 +194,72 @@ export default function Audit() {
         </div>
       )}
 
+      {audit?.trace && (
+        <div className="row-between card" style={{ padding: "12px 18px" }}>
+          <span className="mono" style={{ fontSize: "0.82rem", color: "var(--ink-secondary)" }}>
+            LangGraph execution trace
+          </span>
+          <span className="pill pill-lime numeric mono">
+            Total runtime: {audit.trace.total_ms.toFixed(1)} ms
+          </span>
+        </div>
+      )}
+
       <ol className="pipeline" aria-label="LangGraph audit pipeline">
-        {STAGES.map((st) => (
-          <li
-            key={st.num}
-            className={`stage${
-              st.status === "running"
-                ? " stage-active"
-                : st.status === "done"
-                  ? " stage-done"
-                  : ""
-            }`}
-          >
-            <div className="row-between">
-              <span className="mono" style={{ fontSize: "0.8rem", fontWeight: 500 }}>
-                Node {st.num}
-              </span>
-              <span
-                className={`pill ${
-                  st.status === "running"
-                    ? "pill-cyan"
-                    : st.status === "done"
-                      ? "pill-lime"
-                      : ""
-                }`}
-              >
-                {st.status === "running"
-                  ? "Running"
-                  : st.status === "done"
-                    ? "Complete"
-                    : "Idle"}
-              </span>
-            </div>
-            <h3 style={{ marginTop: 8 }}>{st.name}</h3>
-            <p style={{ marginTop: 6, fontSize: "0.85rem" }}>{st.desc}</p>
-          </li>
-        ))}
+        {STAGES.map((st) => {
+          const nodeTrace = traceByNode.get(st.key);
+          const status = running
+            ? "running"
+            : nodeTrace
+              ? nodeTrace.status === "error"
+                ? "error"
+                : "done"
+              : "idle";
+          return (
+            <li
+              key={st.num}
+              className={`stage${
+                status === "running"
+                  ? " stage-active"
+                  : status === "done"
+                    ? " stage-done"
+                    : ""
+              }`}
+            >
+              <div className="row-between">
+                <span className="mono" style={{ fontSize: "0.8rem", fontWeight: 500 }}>
+                  Node {st.num}
+                </span>
+                <span
+                  className={`pill ${
+                    status === "running"
+                      ? "pill-cyan"
+                      : status === "done"
+                        ? "pill-lime"
+                        : status === "error"
+                          ? "pill-coral"
+                          : ""
+                  }`}
+                >
+                  {status === "running"
+                    ? "Running"
+                    : status === "done"
+                      ? "OK"
+                      : status === "error"
+                        ? "Error"
+                        : "Idle"}
+                </span>
+              </div>
+              <h3 style={{ marginTop: 8 }}>{st.name}</h3>
+              <p style={{ marginTop: 6, fontSize: "0.85rem" }}>{st.desc}</p>
+              {nodeTrace?.error && (
+                <p style={{ marginTop: 6, fontSize: "0.78rem", color: "var(--neon-coral)" }}>
+                  {nodeTrace.error}
+                </p>
+              )}
+            </li>
+          );
+        })}
       </ol>
 
       <section className="grid-3">

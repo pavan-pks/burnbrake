@@ -116,6 +116,17 @@ export default function Console() {
       }
     }
     if (vkeys.status === "fulfilled") setKeys(vkeys.value);
+
+    const rejected = [cls, creds, vkeys].find((r) => r.status === "rejected") as
+      | PromiseRejectedResult
+      | undefined;
+    if (rejected) {
+      const msg =
+        rejected.reason instanceof Error ? rejected.reason.message : String(rejected.reason);
+      if (msg.toLowerCase().includes("401") || msg.toLowerCase().includes("x-operator-key")) {
+        setError("Operator API key required (401). Enter X-Operator-Key in the top bar.");
+      }
+    }
   }, [selectedCredId]);
 
   useEffect(() => {

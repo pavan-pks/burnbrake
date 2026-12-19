@@ -1,12 +1,8 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="none">
   <title>BurnBrake</title>
-  <rect width="256" height="256" rx="56" fill="#090B0F"/>
-  <!-- Left severed circuit arc (outer r=76, inner r=48, center 128,128) -->
-  <path fill="#F1F5F9" d="M114 53.3A76 76 0 0 0 114 202.7V174.1A48 48 0 0 1 114 81.9V53.3Z"/>
-  <!-- Top-right active signal arc -->
-  <path fill="#22D3EE" d="M142 53.3V81.9A48 48 0 0 1 176 128H204A76 76 0 0 0 142 53.3Z"/>
-  <!-- Bottom-right severed arc fragment -->
-  <path fill="#F1F5F9" d="M142 174.1V202.7A76 76 0 0 0 198.2 156H168.4A48 48 0 0 1 142 174.1Z"/>
-  <!-- Vertical circuit breaker bar -->
-  <rect x="118" y="40" width="20" height="176" rx="10" fill="#FB7185"/>
+  <rect width="256" height="256" rx="60" fill="#090B0F"/>
+  <!-- Upper geometric blade (120-deg parallel cuts: dx=15, dy=26) -->
+  <path fill="#F8FAFC" d="M68 68H156C180 68 196 82 196 102C196 116 188 126 174 131H137L152 105H96L76 140H52L68 68Z"/>
+  <!-- Lower severed counter-blade -->
+  <path fill="#22D3EE" d="M97 154H178C194 154 204 166 204 182C204 198 192 208 168 208H60L77 178H157L164 166H90L97 154Z"/>
 </svg>

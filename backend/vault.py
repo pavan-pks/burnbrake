@@ -28,14 +28,14 @@ VIRTUAL_KEY_PREFIX = "bb_live_"
 def _derive_fernet() -> Fernet:
     raw = os.getenv("BURNBRAKE_ENCRYPTION_KEY", "").strip()
     if not raw:
-        raw = os.getenv("OPERATOR_API_KEY", "").strip() or os.getenv("DATABASE_URL", "").strip()
+        raw = os.getenv("OPERATOR_API_KEY", "").strip()
         if raw:
-            logger.warning("BURNBRAKE_ENCRYPTION_KEY unset; falling back to secondary env secret")
+            logger.warning("BURNBRAKE_ENCRYPTION_KEY unset; falling back to OPERATOR_API_KEY")
     if not raw:
         if os.getenv("ALLOW_DEV_VAULT_FALLBACK", "").strip().lower() in {"1", "true", "yes"} or os.getenv("PYTEST_CURRENT_TEST"):
             raw = "burnbrake-local-dev-vault-key"
         else:
-            raise RuntimeError("BURNBRAKE_ENCRYPTION_KEY is required when no fallback secret is configured")
+            raise RuntimeError("BURNBRAKE_ENCRYPTION_KEY is required in production")
     digest = hashlib.sha256(raw.encode("utf-8")).digest()
     return Fernet(base64.urlsafe_b64encode(digest))
 

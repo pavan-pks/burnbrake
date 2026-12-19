@@ -1,6 +1,6 @@
-import { type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { Link, useLocation } from "react-router-dom";
-import { GITHUB_URL, PROXY_BASE_URL } from "@/lib/api";
+import { GITHUB_URL, PROXY_BASE_URL, getOperatorKey, setOperatorKey } from "@/lib/api";
 
 const NAV_ITEMS = [
   { to: "/", label: "Overview" },
@@ -12,6 +12,12 @@ const NAV_ITEMS = [
 
 export default function Layout({ children }: { children: ReactNode }) {
   const { pathname } = useLocation();
+  const [opKey, setOpKey] = useState(() => getOperatorKey());
+
+  const onOpKeyChange = (val: string) => {
+    setOpKey(val);
+    setOperatorKey(val);
+  };
 
   return (
     <div className="app-shell">
@@ -68,6 +74,15 @@ export default function Layout({ children }: { children: ReactNode }) {
             </span>
           </div>
           <div className="row">
+            <input
+              type="password"
+              aria-label="Operator API Key"
+              placeholder="X-Operator-Key (if set)"
+              value={opKey}
+              onChange={(e) => onOpKeyChange(e.target.value)}
+              className="input mono"
+              style={{ width: 190, minHeight: 30, padding: "4px 10px", fontSize: "0.78rem" }}
+            />
             <Link to="/docs" className="btn btn-sm">
               Docs
             </Link>

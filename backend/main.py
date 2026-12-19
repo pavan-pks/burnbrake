@@ -186,7 +186,7 @@ def api_metrics():
     return get_metrics()
 
 
-@app.get("/api/calls")
+@app.get("/api/calls", dependencies=[Depends(require_operator_key)])
 def api_calls(limit: int = Query(default=30, ge=1, le=200)):
     return get_all_calls(limit=limit)
 
@@ -347,7 +347,7 @@ def api_audit(body: AuditRequest):
     }
 
 
-@app.get("/api/report/{agent_id}")
+@app.get("/api/report/{agent_id}", dependencies=[Depends(require_operator_key)])
 def api_get_report(agent_id: str):
     report = get_latest_report(agent_id)
     if not report:

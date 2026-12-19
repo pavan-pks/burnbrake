@@ -5,6 +5,29 @@ export const API_BASE_URL = (
 export const PROXY_BASE_URL = `${API_BASE_URL}/proxy/v1`;
 export const GITHUB_URL = "https://github.com/pavan-pks/burnbrake";
 
+const OPERATOR_KEY_STORAGE = "burnbrake-operator-key";
+
+export function getOperatorKey(): string {
+  try {
+    return localStorage.getItem(OPERATOR_KEY_STORAGE) || "";
+  } catch {
+    return "";
+  }
+}
+
+export function setOperatorKey(value: string): void {
+  try {
+    const trimmed = value.trim();
+    if (trimmed) {
+      localStorage.setItem(OPERATOR_KEY_STORAGE, trimmed);
+    } else {
+      localStorage.removeItem(OPERATOR_KEY_STORAGE);
+    }
+  } catch {
+    /* ignore storage errors */
+  }
+}
+
 export type AgentPolicy = {
   agent_id: string;
   is_paused: boolean;
@@ -127,8 +150,13 @@ export type RouterFlag = {
   recommendation: string;
 };
 
+export type AuditTraceNode = {
+  node: string;
+  status: string;
+  error?: string | null;
+};
+
 export type AuditResponse = {
-  agent_id: string;
   redundancy_output: {
     flags: RedundancyFlag[];
     total_waste_usd: number;
@@ -140,8 +168,18 @@ export type AuditResponse = {
     total_overspend_usd: number;
     error: string | null;
   };
-  report_markdown?: string;
-  grand_total_usd?: number;
+  report_output?: {
+    markdown: string;
+    total_waste_usd: number;
+    total_overspend_usd: number;
+    grand_total_usd: number;
+    error: string | null;
+  };
+  errors?: Record<string, string | null>;
+  trace?: {
+    total_ms: number;
+    nodes: AuditTraceNode[];
+  };
 };
 
 export type ReportRecord = {
@@ -154,10 +192,12 @@ export type ReportRecord = {
 };
 
 async function apiRequest<T>(path: string, init?: RequestInit): Promise<T> {
+  const opKey = getOperatorKey();
   const res = await fetch(`${API_BASE_URL}${path}`, {
     ...init,
     headers: {
       "Content-Type": "application/json",
+      ...(opKey ? { "X-Operator-Key": opKey } : {}),
       ...(init?.headers ?? {}),
     },
   });
@@ -291,7 +331,10 @@ export async function runAudit(agentId: string, lookbackHours = 24): Promise<Aud
 }
 
 export async function getLatestReport(agentId: string): Promise<ReportRecord | null> {
-  const res = await fetch(`${API_BASE_URL}/api/report/${encodeURIComponent(agentId)}`);
+  const opKey = getOperatorKey();
+  const res = await fetch(`${API_BASE_URL}/api/report/${encodeURIComponent(agentId)}`, {
+    headers: opKey ? { "X-Operator-Key": opKey } : undefined,
+  });
   if (res.status === 404) return null;
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   return (await res.json()) as ReportRecord;
