@@ -48,7 +48,7 @@ export default function Home() {
               gap: 10,
             }}
           >
-            <span className="pill pill-lime">Active Proxy Base URL</span>
+            <span className="pill">Proxy base URL</span>
             <code className="mono" style={{ fontSize: "0.82rem", color: "var(--neon-cyan)" }}>
               {PROXY_BASE_URL}
             </code>

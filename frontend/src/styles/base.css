@@ -165,9 +165,9 @@ textarea {
 }
 
 .sidebar-link.active {
-  background: var(--neon-cyan-soft);
-  color: var(--neon-cyan);
-  border-color: rgba(34, 211, 238, 0.28);
+  background: var(--surface);
+  color: var(--ink);
+  border-color: var(--border-strong);
 }
 
 .sidebar-foot {
@@ -234,9 +234,8 @@ textarea {
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  padding: 20px 22px;
-  box-shadow: var(--shadow-card);
-  transition: border-color 160ms ease, background-color 160ms ease;
+  padding: 20px 24px;
+  transition: border-color 160ms ease;
 }
 
 .card:hover {
@@ -244,27 +243,14 @@ textarea {
 }
 
 .metric-card {
-  position: relative;
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.025), transparent), var(--surface);
+  background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  padding: 18px 20px;
-  box-shadow: var(--shadow-card);
-  overflow: hidden;
+  padding: 20px;
 }
 
-.metric-card::before {
-  content: "";
-  position: absolute;
-  inset: 0 0 auto 0;
-  height: 2px;
-  background: var(--accent, var(--border-strong));
-  opacity: 0.9;
-}
-
-.metric-card.cyan { --accent: var(--neon-cyan); }
-.metric-card.lime { --accent: var(--neon-lime); }
-.metric-card.coral { --accent: var(--neon-coral); }
+.metric-card.lime .metric-value { color: var(--neon-lime); }
+.metric-card.coral .metric-value { color: var(--neon-coral); }
 
 .metric-label {
   font-size: 0.78rem;
