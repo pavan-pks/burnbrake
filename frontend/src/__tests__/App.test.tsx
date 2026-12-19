@@ -118,4 +118,109 @@ describe("BurnBrake web app", () => {
     });
     expect(screen.getAllByText("OK")).toHaveLength(3);
   });
+
+  it("filters intercepted calls and opens the trace inspector drawer in Console", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/api/agents")) {
+        return new Response(
+          JSON.stringify({
+            agents: [
+              {
+                agent_id: "sql-bot",
+                budget_limit_usd: 5,
+                rate_limit_rpm: 30,
+                is_paused: false,
+                breaker_enabled: true,
+                circuit_tripped: false,
+                auto_downgrade: true,
+                allowed_purpose: "SQL analytics",
+                spend_usd: 0.01,
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.includes("/api/calls")) {
+        return new Response(
+          JSON.stringify({
+            calls: [
+              {
+                id: 101,
+                agent_id: "sql-bot",
+                prompt: "SELECT count(*) FROM orders;",
+                model: "gpt-4o",
+                requested_model: "gpt-4o",
+                served_model: "gpt-4o-mini",
+                tokens_in: 18,
+                tokens_out: 24,
+                cost_usd: 0.0002,
+                unprotected_cost_usd: 0.002,
+                saved_usd: 0.0018,
+                is_blocked: false,
+                latency_ms: 145,
+                timestamp: "2026-12-19T12:00:00Z",
+              },
+              {
+                id: 102,
+                agent_id: "sql-bot",
+                prompt: "Write a poem about penguins.",
+                model: "gpt-4o",
+                requested_model: "gpt-4o",
+                served_model: "gpt-4o",
+                tokens_in: 12,
+                tokens_out: 0,
+                cost_usd: 0,
+                unprotected_cost_usd: 0.004,
+                saved_usd: 0.004,
+                is_blocked: true,
+                block_reason: "OFF_SCOPE_PURPOSE: cosine=0.11 < 0.25",
+                latency_ms: 11,
+                timestamp: "2026-12-19T12:01:00Z",
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.endsWith("/api/analytics")) {
+        return new Response(
+          JSON.stringify({
+            summary: { total_calls: 2, blocked_calls: 1, total_spend_usd: 0.0002, total_saved_usd: 0.0058 },
+            timeseries: [],
+            by_model: [{ model: "gpt-4o-mini", calls: 1, spend_usd: 0.0002 }],
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.endsWith("/api/credentials")) {
+        return new Response(JSON.stringify({ credentials: [] }), { status: 200 });
+      }
+      if (url.endsWith("/api/keys")) {
+        return new Response(JSON.stringify({ keys: [] }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ enabled: true, projections: [] }), { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(
+      <MemoryRouter initialEntries={["/console"]}>
+        <App />
+      </MemoryRouter>,
+    );
+
+    const statusSelect = await screen.findByLabelText("Filter by status", {}, { timeout: 4000 });
+    await waitFor(() => {
+      expect(screen.getByText(/Intercepted calls \(2 of 2\)/)).toBeInTheDocument();
+    });
+
+    fireEvent.change(statusSelect, { target: { value: "403" } });
+    expect(screen.getByText(/Intercepted calls \(1 of 2\)/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Inspect" }));
+    const dialog = screen.getByRole("dialog", { name: "Call trace inspector" });
+    expect(dialog).toHaveTextContent("Write a poem about penguins.");
+    expect(dialog).toHaveTextContent("OFF_SCOPE_PURPOSE: cosine=0.11 < 0.25");
+  });
 });

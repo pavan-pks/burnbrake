@@ -12,6 +12,7 @@ import {
 } from "recharts";
 import MetricCard from "@/components/MetricCard";
 import SectionCard from "@/components/SectionCard";
+import { CallTracePanel } from "@/components/CallTracePanel";
 import {
   API_BASE_URL,
   PROXY_BASE_URL,
@@ -44,10 +45,10 @@ function usd(v: number, digits = 4): string {
 }
 
 const TOOLTIP_STYLE = {
-  backgroundColor: "#ffffff",
-  border: "1px solid #e5e2d9",
-  borderRadius: "6px",
-  color: "#141413",
+  backgroundColor: "#0e121a",
+  border: "1px solid rgba(255,255,255,0.14)",
+  borderRadius: "8px",
+  color: "#f1f5f9",
   fontSize: "12px",
 };
 
@@ -617,23 +618,23 @@ print(resp.choices[0].message.content)`;
                 <AreaChart data={seriesData}>
                   <defs>
                     <linearGradient id="gradUnprotected" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="5%" stopColor="#b91c1c" stopOpacity={0.22} />
-                      <stop offset="95%" stopColor="#b91c1c" stopOpacity={0} />
+                      <stop offset="5%" stopColor="#fb7185" stopOpacity={0.38} />
+                      <stop offset="95%" stopColor="#fb7185" stopOpacity={0} />
                     </linearGradient>
                     <linearGradient id="gradActual" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="5%" stopColor="#d97757" stopOpacity={0.28} />
-                      <stop offset="95%" stopColor="#d97757" stopOpacity={0} />
+                      <stop offset="5%" stopColor="#a3e635" stopOpacity={0.4} />
+                      <stop offset="95%" stopColor="#a3e635" stopOpacity={0} />
                     </linearGradient>
                   </defs>
-                  <CartesianGrid stroke="#e5e2d9" strokeDasharray="3 3" />
-                  <XAxis dataKey="name" tick={{ fontSize: 11, fill: "#6b6962" }} />
-                  <YAxis tick={{ fontSize: 11, fill: "#6b6962" }} />
+                  <CartesianGrid stroke="rgba(255,255,255,0.06)" strokeDasharray="3 3" />
+                  <XAxis dataKey="name" tick={{ fontSize: 11, fill: "#7c8aa0" }} />
+                  <YAxis tick={{ fontSize: 11, fill: "#7c8aa0" }} />
                   <Tooltip contentStyle={TOOLTIP_STYLE} />
                   <Area
                     type="monotone"
                     dataKey="unprotected"
                     name="Unprotected ($)"
-                    stroke="#b91c1c"
+                    stroke="#fb7185"
                     strokeWidth={2}
                     fill="url(#gradUnprotected)"
                     animationDuration={650}
@@ -642,7 +643,7 @@ print(resp.choices[0].message.content)`;
                     type="monotone"
                     dataKey="actual"
                     name="Actual billed ($)"
-                    stroke="#d97757"
+                    stroke="#a3e635"
                     strokeWidth={2}
                     fill="url(#gradActual)"
                     animationDuration={650}
@@ -660,12 +661,12 @@ print(resp.choices[0].message.content)`;
             <div style={{ width: "100%", height: 240 }}>
               <ResponsiveContainer>
                 <BarChart data={budgetData}>
-                  <CartesianGrid stroke="#e5e2d9" strokeDasharray="3 3" />
-                  <XAxis dataKey="agent" tick={{ fontSize: 11, fill: "#6b6962" }} />
-                  <YAxis tick={{ fontSize: 11, fill: "#6b6962" }} />
+                  <CartesianGrid stroke="rgba(255,255,255,0.06)" strokeDasharray="3 3" />
+                  <XAxis dataKey="agent" tick={{ fontSize: 11, fill: "#7c8aa0" }} />
+                  <YAxis tick={{ fontSize: 11, fill: "#7c8aa0" }} />
                   <Tooltip contentStyle={TOOLTIP_STYLE} />
-                  <Bar dataKey="spend" name="Spend ($)" fill="#d97757" radius={[4, 4, 0, 0]} animationDuration={650} />
-                  <Bar dataKey="cap" name="Cap ($)" fill="#cbc6b8" radius={[4, 4, 0, 0]} animationDuration={650} />
+                  <Bar dataKey="spend" name="Spend ($)" fill="#22d3ee" radius={[4, 4, 0, 0]} animationDuration={650} />
+                  <Bar dataKey="cap" name="Cap ($)" fill="#334155" radius={[4, 4, 0, 0]} animationDuration={650} />
                 </BarChart>
               </ResponsiveContainer>
             </div>
@@ -855,8 +856,8 @@ print(resp.choices[0].message.content)`;
         </div>
       </SectionCard>
 
-      {/* Live SSE Stream & Recent Calls */}
-      <section className="grid-2">
+      {/* Live SSE Stream */}
+      <section className="stack">
         <SectionCard title="Live firewall stream" subtitle="Real-time SSE events on /api/stream">
           <div className="log-feed" role="log" aria-live="polite">
             {streamLogs.length === 0 ? (
@@ -875,60 +876,11 @@ print(resp.choices[0].message.content)`;
             )}
           </div>
         </SectionCard>
+      </section>
 
-        <SectionCard title="Recent intercepted calls">
-          <div className="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Agent</th>
-                  <th>Model</th>
-                  <th>Outcome</th>
-                  <th>Cost</th>
-                </tr>
-              </thead>
-              <tbody>
-                {calls.length === 0 ? (
-                  <tr>
-                    <td colSpan={4} className="muted">
-                      No calls logged yet.
-                    </td>
-                  </tr>
-                ) : (
-                  calls.slice(0, 12).map((c) => {
-                    const is403 = c.is_blocked && c.block_reason?.includes("OFF_SCOPE");
-                    return (
-                      <tr key={c.id}>
-                        <td className="mono">{c.agent_id}</td>
-                        <td className="mono">{c.served_model || c.model}</td>
-                        <td>
-                          {c.is_blocked ? (
-                            <span className="pill pill-coral" title={c.block_reason}>
-                              {is403 ? "Blocked (403)" : "Blocked (429)"}
-                            </span>
-                          ) : (
-                            <span className="numeric mono muted">
-                              {c.tokens_in}/{c.tokens_out}
-                            </span>
-                          )}
-                        </td>
-                        <td className="numeric mono">
-                          {c.is_blocked ? (
-                            <span style={{ color: "var(--neon-lime)" }}>
-                              Saved {usd(c.saved_usd)}
-                            </span>
-                          ) : (
-                            usd(c.cost_usd)
-                          )}
-                        </td>
-                      </tr>
-                    );
-                  })
-                )}
-              </tbody>
-            </table>
-          </div>
-        </SectionCard>
+      {/* Model Mix, Latency Percentiles, Filterable Request Log & Trace Inspector */}
+      <section className="stack">
+        <CallTracePanel calls={calls} analytics={analytics} agents={agents} />
       </section>
     </>
   );
