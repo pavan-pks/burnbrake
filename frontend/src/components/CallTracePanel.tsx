@@ -20,11 +20,11 @@ interface CallTracePanelProps {
 type StatusFilter = "all" | "allowed" | "403" | "429";
 
 const TOOLTIP_STYLE = {
-  background: "#0e1014",
-  border: "1px solid #2a303c",
+  background: "var(--tooltip-bg)",
+  border: "1px solid var(--tooltip-border)",
   borderRadius: "8px",
   fontSize: "12px",
-  color: "#f3f4f6",
+  color: "var(--tooltip-ink)",
 };
 
 function usd(value: number | undefined | null): string {
@@ -176,8 +176,8 @@ export function CallTracePanel({ calls, analytics, agents }: CallTracePanelProps
         <div className="card">
           <div className="row-between" style={{ marginBottom: "10px" }}>
             <div>
-              <div className="eyebrow">Model mix</div>
-              <h3 style={{ margin: "2px 0 0", fontSize: "1rem" }}>Calls & spend by served model</h3>
+              <div className="metric-label">Model mix</div>
+              <h3 style={{ margin: "2px 0 0", fontSize: "1rem" }}>Calls and spend by served model</h3>
             </div>
             <div className="row" style={{ gap: "8px" }}>
               <span className="pill mono numeric" title="Median proxy + upstream latency across recent calls">
@@ -216,7 +216,7 @@ export function CallTracePanel({ calls, analytics, agents }: CallTracePanelProps
         <div className="card">
           <div className="row-between" style={{ marginBottom: "10px" }}>
             <div>
-              <div className="eyebrow">Latency & savings</div>
+              <div className="metric-label">Latency and savings</div>
               <h3 style={{ margin: "2px 0 0", fontSize: "1rem" }}>Per-model cost ledger</h3>
             </div>
             <span className="muted mono" style={{ fontSize: "0.78rem" }}>
@@ -255,7 +255,7 @@ export function CallTracePanel({ calls, analytics, agents }: CallTracePanelProps
       <div className="card">
         <div className="row-between" style={{ marginBottom: "12px" }}>
           <div>
-            <div className="eyebrow">Budget headroom</div>
+            <div className="metric-label">Budget headroom</div>
             <h3 style={{ margin: "2px 0 0", fontSize: "1rem" }}>Per-agent spend vs. hard cap</h3>
           </div>
           {analytics?.summary && (
@@ -294,15 +294,17 @@ export function CallTracePanel({ calls, analytics, agents }: CallTracePanelProps
                 >
                   <div
                     style={{
-                      width: `${Math.max(row.spend > 0 ? 2 : 0, row.pct)}%`,
+                      width: "100%",
                       height: "100%",
+                      transform: `scaleX(${Math.max(row.spend > 0 ? 0.02 : 0, row.pct / 100)})`,
+                      transformOrigin: "left",
                       background:
                         row.over || row.tripped
                           ? "var(--neon-coral)"
                           : row.pct >= 80
                             ? "var(--neon-cyan)"
                             : "var(--neon-lime)",
-                      transition: "width 240ms ease",
+                      transition: "transform 240ms ease",
                     }}
                   />
                 </div>
@@ -315,7 +317,7 @@ export function CallTracePanel({ calls, analytics, agents }: CallTracePanelProps
       <div className="card">
         <div className="row-between" style={{ flexWrap: "wrap", gap: "10px", marginBottom: "12px" }}>
           <div>
-            <div className="eyebrow">Request log</div>
+            <div className="metric-label">Request log</div>
             <h3 style={{ margin: "2px 0 0", fontSize: "1rem" }}>
               Intercepted calls ({filteredCalls.length} of {calls.length})
             </h3>
@@ -442,7 +444,7 @@ export function CallTracePanel({ calls, analytics, agents }: CallTracePanelProps
                           </span>
                         ) : (
                           <span className="pill pill-lime numeric mono">
-                            200 · {c.tokens_in}/{c.tokens_out}
+                            Allowed ({c.tokens_in}/{c.tokens_out} tok)
                           </span>
                         )}
                       </td>
@@ -488,7 +490,7 @@ export function CallTracePanel({ calls, analytics, agents }: CallTracePanelProps
           style={{
             position: "fixed",
             inset: 0,
-            background: "rgba(20, 20, 19, 0.45)",
+            background: "var(--backdrop)",
             display: "flex",
             justifyContent: "flex-end",
             zIndex: 60,
@@ -511,9 +513,9 @@ export function CallTracePanel({ calls, analytics, agents }: CallTracePanelProps
           >
             <div className="row-between">
               <div>
-                <div className="eyebrow">Trace Inspector</div>
+                <div className="metric-label">Trace Inspector</div>
                 <h3 style={{ margin: "2px 0 0", fontSize: "1.1rem" }}>
-                  Call #{selectedCall.id} · {selectedCall.agent_id}
+                  Call #{selectedCall.id} ({selectedCall.agent_id})
                 </h3>
               </div>
               <button type="button" className="btn btn-sm" onClick={() => setSelectedCall(null)}>
@@ -523,17 +525,17 @@ export function CallTracePanel({ calls, analytics, agents }: CallTracePanelProps
 
             <div className="grid-2" style={{ gap: "10px" }}>
               <div className="metric-card" style={{ padding: "12px" }}>
-                <div className="muted" style={{ fontSize: "0.75rem" }}>Requested -&gt; Served</div>
+                <div className="muted" style={{ fontSize: "0.75rem" }}>Requested to Served</div>
                 <div className="mono" style={{ fontSize: "0.85rem", marginTop: "4px" }}>
-                  {(selectedCall.requested_model || selectedCall.model)} -&gt;{" "}
+                  {(selectedCall.requested_model || selectedCall.model)} to{" "}
                   {(selectedCall.served_model || selectedCall.model)}
                 </div>
               </div>
               <div className="metric-card" style={{ padding: "12px" }}>
-                <div className="muted" style={{ fontSize: "0.75rem" }}>Latency & Tokens</div>
+                <div className="muted" style={{ fontSize: "0.75rem" }}>Latency and Tokens</div>
                 <div className="mono numeric" style={{ fontSize: "0.85rem", marginTop: "4px" }}>
-                  {Number(selectedCall.latency_ms ?? 0).toFixed(1)} ms · {selectedCall.tokens_in}/
-                  {selectedCall.tokens_out} tok
+                  {Number(selectedCall.latency_ms ?? 0).toFixed(1)} ms ({selectedCall.tokens_in}/
+                  {selectedCall.tokens_out} tok)
                 </div>
               </div>
               <div className="metric-card" style={{ padding: "12px" }}>
@@ -554,7 +556,7 @@ export function CallTracePanel({ calls, analytics, agents }: CallTracePanelProps
             </div>
 
             <div>
-              <div className="eyebrow" style={{ marginBottom: "6px" }}>Timestamp</div>
+              <div className="metric-label" style={{ marginBottom: "6px" }}>Timestamp</div>
               <div className="mono muted" style={{ fontSize: "0.82rem" }}>
                 {selectedCall.timestamp}
               </div>
@@ -565,11 +567,11 @@ export function CallTracePanel({ calls, analytics, agents }: CallTracePanelProps
                 style={{
                   padding: "12px",
                   borderRadius: "8px",
-                  background: "rgba(185, 28, 28, 0.08)",
-                  border: "1px solid rgba(185, 28, 28, 0.3)",
+                  background: "var(--neon-coral-soft)",
+                  border: "1px solid var(--border-coral)",
                 }}
               >
-                <div className="eyebrow" style={{ color: "var(--neon-coral)" }}>Block Reason</div>
+                <div className="metric-label" style={{ color: "var(--neon-coral)" }}>Block Reason</div>
                 <div className="mono" style={{ fontSize: "0.85rem", marginTop: "4px" }}>
                   {selectedCall.block_reason || "Blocked by BurnBrake guardrail"}
                 </div>
@@ -577,7 +579,7 @@ export function CallTracePanel({ calls, analytics, agents }: CallTracePanelProps
             )}
 
             <div>
-              <div className="eyebrow" style={{ marginBottom: "6px" }}>Captured Prompt</div>
+              <div className="metric-label" style={{ marginBottom: "6px" }}>Captured Prompt</div>
               <pre
                 className="code-block"
                 style={{ whiteSpace: "pre-wrap", wordBreak: "break-word", margin: 0 }}

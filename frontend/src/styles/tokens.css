@@ -1,4 +1,4 @@
-/* Obsidian & Signal Copper Design System: crisp editorial light + deep obsidian dark */
+/* Hallmark · v2.0.0 · Obsidian & Signal Copper Design System */
 
 :root {
   --bg: #f8f7f4;
@@ -7,6 +7,10 @@
   --surface-hover: #f4f2ed;
   --surface-code: #0e1014;
   --topbar-bg: rgba(248, 247, 244, 0.9);
+  --backdrop: rgba(17, 19, 24, 0.45);
+  --tooltip-bg: #0e1014;
+  --tooltip-border: #2a303c;
+  --tooltip-ink: #f3f4f6;
 
   --ink: #111318;
   --ink-secondary: #2e333d;
@@ -43,6 +47,10 @@
   --surface-hover: #232833;
   --surface-code: #090a0d;
   --topbar-bg: rgba(14, 16, 20, 0.9);
+  --backdrop: rgba(0, 0, 0, 0.6);
+  --tooltip-bg: #15181e;
+  --tooltip-border: #3e4656;
+  --tooltip-ink: #f3f4f6;
 
   --ink: #f3f4f6;
   --ink-secondary: #d1d5db;
