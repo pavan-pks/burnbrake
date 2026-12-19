@@ -35,6 +35,9 @@ ALTER TABLE llm_calls ADD COLUMN IF NOT EXISTS block_reason TEXT DEFAULT '';
 CREATE INDEX IF NOT EXISTS llm_calls_embedding_idx
   ON llm_calls USING hnsw (embedding vector_cosine_ops);
 
+CREATE INDEX IF NOT EXISTS llm_calls_agent_ts_idx
+  ON llm_calls (agent_id, timestamp DESC);
+
 CREATE TABLE IF NOT EXISTS agent_policies (
   agent_id VARCHAR PRIMARY KEY,
   run_id TEXT DEFAULT 'live',
@@ -98,5 +101,5 @@ CREATE TABLE IF NOT EXISTS workbench_settings (
 );
 
 INSERT INTO workbench_settings (id, guardrails_enabled)
-VALUES (1, FALSE)
+VALUES (1, TRUE)
 ON CONFLICT (id) DO NOTHING;

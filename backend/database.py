@@ -1,3 +1,4 @@
+import logging
 import os
 from contextlib import contextmanager
 from pathlib import Path
@@ -6,11 +7,15 @@ from typing import Any, Optional
 import psycopg2
 from dotenv import load_dotenv
 from psycopg2.extras import RealDictCursor
+from psycopg2.pool import ThreadedConnectionPool
 
 load_dotenv()
 
+logger = logging.getLogger("burnbrake.db")
 SCHEMA_PATH = Path(__file__).resolve().parent / "schema.sql"
-_workbench_enabled: bool = False
+_workbench_enabled: bool = True
+_pool: Optional[ThreadedConnectionPool] = None
+_pool_url: Optional[str] = None
 
 
 def get_workbench_mode() -> bool:
@@ -65,8 +70,8 @@ def set_workbench_mode(enabled: bool) -> bool:
                             updated_at = NOW();
                         """
                     )
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.warning("Failed to persist workbench_mode=%s to Postgres: %s", _workbench_enabled, exc)
     return _workbench_enabled
 
 
@@ -77,15 +82,25 @@ def _get_database_url() -> str:
     return url
 
 
+def _get_pool() -> ThreadedConnectionPool:
+    global _pool, _pool_url
+    url = _get_database_url()
+    if _pool is None or _pool_url != url:
+        if _pool is not None:
+            _pool.closeall()
+        connect_kwargs: dict[str, Any] = {"cursor_factory": RealDictCursor}
+        if "sslmode=" not in url and "localhost" not in url and "127.0.0.1" not in url:
+            connect_kwargs["sslmode"] = "require"
+        _pool = ThreadedConnectionPool(1, 10, url, **connect_kwargs)
+        _pool_url = url
+    return _pool
+
+
 @contextmanager
 def get_connection():
-    """Yield a PostgreSQL connection with SSL enabled for remote hosts."""
-    url = _get_database_url()
-    connect_kwargs: dict[str, Any] = {"cursor_factory": RealDictCursor}
-    if "sslmode=" not in url and "localhost" not in url and "127.0.0.1" not in url:
-        connect_kwargs["sslmode"] = "require"
-
-    conn = psycopg2.connect(url, **connect_kwargs)
+    """Yield a pooled PostgreSQL connection with SSL enabled for remote hosts."""
+    pool = _get_pool()
+    conn = pool.getconn()
     try:
         yield conn
         conn.commit()
@@ -93,7 +108,16 @@ def get_connection():
         conn.rollback()
         raise
     finally:
-        conn.close()
+        pool.putconn(conn)
+
+
+def ping_db() -> bool:
+    """Verify PostgreSQL connectivity for /ready health checks."""
+    with get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT 1;")
+            row = cur.fetchone()
+            return bool(row)
 
 
 def _format_vector(embedding: Optional[list[float]]) -> Optional[str]:
@@ -103,17 +127,16 @@ def _format_vector(embedding: Optional[list[float]]) -> Optional[str]:
 
 
 def init_db() -> None:
-    """Initialize pgvector extension, tables, and HNSW index idempotently."""
+    """Initialize pgvector extension, tables, indexes, and load persisted workbench mode."""
     global _workbench_enabled
     schema_sql = SCHEMA_PATH.read_text(encoding="utf-8")
     with get_connection() as conn:
         with conn.cursor() as cur:
             cur.execute(schema_sql)
-            # Default to False (unprotected bleed) on fresh start
-            cur.execute(
-                "UPDATE workbench_settings SET guardrails_enabled = FALSE, updated_at = NOW() WHERE id = 1;"
-            )
-    _workbench_enabled = False
+            cur.execute("SELECT guardrails_enabled FROM workbench_settings WHERE id = 1;")
+            row = cur.fetchone()
+            if row is not None:
+                _workbench_enabled = bool(row["guardrails_enabled"])
 
 
 def insert_call(call_data: dict[str, Any]) -> int:

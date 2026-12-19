@@ -155,6 +155,10 @@ def model_router_node(state: BurnBrakeState) -> dict[str, Any]:
         )
         max_remaining = max(0.0, total_agent_spend - already_claimed_waste)
         clamped_overspend = min(total_overspend, max_remaining)
+        if total_overspend > 0 and clamped_overspend < total_overspend and flags:
+            ratio = clamped_overspend / total_overspend
+            for flag in flags:
+                flag.overspend_usd = round(flag.overspend_usd * ratio, 6)
 
         output = ModelRouterOutput(
             flags=flags,

@@ -1,3 +1,4 @@
+import logging
 import os
 from typing import Optional
 
@@ -6,6 +7,7 @@ from google import genai
 
 load_dotenv()
 
+logger = logging.getLogger("burnbrake.embeddings")
 _client: Optional[genai.Client] = None
 
 
@@ -36,5 +38,6 @@ def get_embedding(text: str) -> list[float]:
         if len(values) != 768:
             return [0.0] * 768
         return [float(v) for v in values]
-    except Exception:
+    except Exception as exc:
+        logger.warning("Embedding lookup failed; degrading to zero vector: %s", exc)
         return [0.0] * 768

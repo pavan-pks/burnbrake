@@ -1,6 +1,7 @@
 import asyncio
 import hmac
 import os
+import time
 from datetime import datetime, timezone
 
 os.environ.setdefault("LITELLM_LOCAL_MODEL_COST_MAP", "True")
@@ -27,6 +28,7 @@ from database import (
     get_metrics,
     get_workbench_mode,
     init_db,
+    ping_db,
     reset_demo_data,
     reset_policy,
     set_workbench_mode,
@@ -106,6 +108,16 @@ class PolicyUpdateRequest(BaseModel):
 @app.get("/")
 def health_check():
     return {"status": "online", "service": "BurnBrake"}
+
+
+@app.get("/ready")
+def readiness_check():
+    try:
+        if ping_db():
+            return {"status": "ready", "db": "ok"}
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail=f"Database unavailable: {exc}") from exc
+    raise HTTPException(status_code=503, detail="Database readiness check failed")
 
 
 @app.get("/api/stream")
@@ -297,13 +309,15 @@ async def api_demo_reset():
     return {"status": "reset"}
 
 
-@app.post("/api/audit")
+@app.post("/api/audit", dependencies=[Depends(require_operator_key)])
 def api_audit(body: AuditRequest):
+    started = time.perf_counter()
     initial_state = BurnBrakeState(
         agent_id=body.agent_id,
         lookback_hours=body.lookback_hours,
     )
     result = audit_graph.invoke(initial_state)
+    total_ms = round((time.perf_counter() - started) * 1000.0, 2)
 
     redundancy_out = result.get("redundancy_output")
     router_out = result.get("router_output")
@@ -321,6 +335,14 @@ def api_audit(body: AuditRequest):
             "redundancy_detector": r_dump.get("error"),
             "model_router": m_dump.get("error"),
             "report_generator": rep_dump.get("error"),
+        },
+        "trace": {
+            "total_ms": total_ms,
+            "nodes": [
+                {"node": "redundancy_detector", "status": "error" if r_dump.get("error") else "ok", "error": r_dump.get("error")},
+                {"node": "model_router", "status": "error" if m_dump.get("error") else "ok", "error": m_dump.get("error")},
+                {"node": "report_generator", "status": "error" if rep_dump.get("error") else "ok", "error": rep_dump.get("error")},
+            ],
         },
     }
 
@@ -457,7 +479,12 @@ def api_list_virtual_keys():
 def api_create_virtual_key(body: VirtualKeyCreateRequest):
     from vault import issue_virtual_key
 
-    return issue_virtual_key(body.agent_id, body.credential_id, body.label)
+    try:
+        return issue_virtual_key(body.agent_id, body.credential_id, body.label)
+    except Exception as exc:
+        if "foreign key" in str(exc).lower() or "virtual_keys_credential_id_fkey" in str(exc).lower():
+            raise HTTPException(status_code=404, detail="Referenced credential_id not found") from exc
+        raise
 
 
 @app.delete("/api/keys/{key_id}", dependencies=[Depends(require_operator_key)])

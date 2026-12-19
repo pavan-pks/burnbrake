@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import logging
 import os
 import secrets
 from typing import Any, Optional
 
-from cryptography.fernet import Fernet
+from cryptography.fernet import Fernet, InvalidToken
 
 from database import (
     create_credential as db_create_credential,
@@ -20,6 +21,7 @@ from database import (
     revoke_virtual_key as db_revoke_virtual_key,
 )
 
+logger = logging.getLogger("burnbrake.vault")
 VIRTUAL_KEY_PREFIX = "bb_live_"
 
 
@@ -27,8 +29,13 @@ def _derive_fernet() -> Fernet:
     raw = os.getenv("BURNBRAKE_ENCRYPTION_KEY", "").strip()
     if not raw:
         raw = os.getenv("OPERATOR_API_KEY", "").strip() or os.getenv("DATABASE_URL", "").strip()
+        if raw:
+            logger.warning("BURNBRAKE_ENCRYPTION_KEY unset; falling back to secondary env secret")
     if not raw:
-        raw = "burnbrake-local-dev-vault-key"
+        if os.getenv("ALLOW_DEV_VAULT_FALLBACK", "").strip().lower() in {"1", "true", "yes"} or os.getenv("PYTEST_CURRENT_TEST"):
+            raw = "burnbrake-local-dev-vault-key"
+        else:
+            raise RuntimeError("BURNBRAKE_ENCRYPTION_KEY is required when no fallback secret is configured")
     digest = hashlib.sha256(raw.encode("utf-8")).digest()
     return Fernet(base64.urlsafe_b64encode(digest))
 
@@ -112,7 +119,11 @@ def authenticate_virtual_key(raw_key: str) -> Optional[dict[str, Any]]:
     record = db_resolve_virtual_key(hash_virtual_key(raw_key.strip()))
     if not record or record.get("revoked"):
         return None
-    upstream_api_key = decrypt_secret(record["encrypted_key"])
+    try:
+        upstream_api_key = decrypt_secret(record["encrypted_key"])
+    except InvalidToken:
+        logger.warning("Virtual key %s failed decryption (encryption key rotated?)", record.get("id"))
+        return None
     return {
         "key_id": record["id"],
         "agent_id": record["agent_id"],

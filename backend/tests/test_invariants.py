@@ -153,11 +153,31 @@ class InMemoryFakeDB:
     def get_agent_spend(self, agent_id: str) -> float:
         return sum(c["cost_usd"] for c in self.calls if c["agent_id"] == agent_id)
 
+    @staticmethod
+    def _within_window(ts_raw, ref_raw, seconds: int) -> bool:
+        from datetime import datetime, timezone
+
+        if not ts_raw:
+            return True
+        try:
+            ts = datetime.fromisoformat(str(ts_raw).replace("Z", "+00:00"))
+            ref = (
+                datetime.fromisoformat(str(ref_raw).replace("Z", "+00:00"))
+                if ref_raw
+                else datetime.now(timezone.utc)
+            )
+            delta = (ref - ts).total_seconds()
+            return 0 <= delta <= seconds
+        except Exception:
+            return True
+
     def count_calls_last_minute(self, agent_id: str, reference_timestamp=None) -> int:
         return sum(
             1
             for c in self.calls
-            if c["agent_id"] == agent_id and not c["is_blocked"]
+            if c["agent_id"] == agent_id
+            and not c["is_blocked"]
+            and self._within_window(c.get("timestamp"), reference_timestamp, 60)
         )
 
     def count_recent_similar_calls(
@@ -165,9 +185,15 @@ class InMemoryFakeDB:
     ) -> int:
         if not embedding:
             return 0
+        window_s = max(1, int(minutes)) * 60
         cnt = 0
         for c in self.calls:
-            if c["agent_id"] == agent_id and not c["is_blocked"] and c["embedding"]:
+            if (
+                c["agent_id"] == agent_id
+                and not c["is_blocked"]
+                and c["embedding"]
+                and self._within_window(c.get("timestamp"), reference_timestamp, window_s)
+            ):
                 if self._cosine(c["embedding"], embedding) > 0.92:
                     cnt += 1
         return cnt
@@ -521,9 +547,9 @@ def test_concurrent_reservations_prevent_budget_overshoot():
 
     allowed = sum(1 for r in results if r is None)
     rejected = sum(1 for r in results if r is not None)
-    # 0.004 * 3 = 0.012 >= 0.01, so exactly 3 concurrent reservations can enter before cap triggers
-    assert allowed == 3
-    assert rejected == 9
+    # 0.004 * 2 = 0.008 <= 0.01; 3rd (0.012 > 0.01) is rejected so bursts cannot overshoot cap
+    assert allowed == 2
+    assert rejected == 10
 
 
 
