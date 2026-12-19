@@ -1,79 +1,80 @@
-/* BurnBrake Dark-Mode Control Plane Design System */
+/* Hallmark · built: burnbrake · genre: modern-minimal · direction: clearinghouse-telemetry */
 
 :root {
-  color-scheme: dark;
-  --bg: #080a0f;
-  --bg-elevated: #0e121a;
-  --surface: #121722;
-  --surface-hover: #171e2c;
-  --surface-code: #06080c;
-  --topbar-bg: rgba(8, 10, 15, 0.78);
-  --backdrop: rgba(0, 0, 0, 0.65);
-  --tooltip-bg: #0e121a;
-  --tooltip-border: rgba(255, 255, 255, 0.16);
-  --tooltip-ink: #f1f5f9;
+  color-scheme: light;
+  --bg: #fafafa;
+  --bg-elevated: #f4f4f5;
+  --surface: #ffffff;
+  --surface-hover: #f4f4f5;
+  --surface-code: #0e0e10;
+  --topbar-bg: rgba(250, 250, 250, 0.78);
+  --backdrop: rgba(24, 24, 24, 0.45);
+  --tooltip-bg: #181818;
+  --tooltip-border: #2a2a2e;
+  --tooltip-ink: #f4f4f5;
 
-  --ink: #f1f5f9;
-  --ink-secondary: #cbd5e1;
-  --ink-muted: #7c8aa0;
+  --ink: #181818;
+  --ink-secondary: #3f3f46;
+  --ink-muted: #6a6a6a;
 
-  --border: rgba(255, 255, 255, 0.08);
-  --border-strong: rgba(255, 255, 255, 0.16);
-  --highlight-top: rgba(255, 255, 255, 0.05);
-  --border-cyan: rgba(34, 211, 238, 0.3);
-  --border-lime: rgba(163, 230, 53, 0.3);
-  --border-coral: rgba(251, 113, 133, 0.35);
+  --border: #e5e5e5;
+  --border-strong: #d4d4d8;
+  --highlight-top: rgba(255, 255, 255, 0.8);
+  --border-cyan: rgba(217, 56, 30, 0.28);
+  --border-lime: #bbf7d0;
+  --border-coral: rgba(217, 56, 30, 0.35);
 
-  /* Cohesive Neon Accent System */
-  --neon-cyan: #22d3ee;
-  --neon-cyan-soft: rgba(34, 211, 238, 0.12);
-  --neon-lime: #a3e635;
-  --neon-lime-soft: rgba(163, 230, 53, 0.12);
-  --neon-coral: #fb7185;
-  --neon-coral-soft: rgba(251, 113, 133, 0.13);
-  --neon-amber: #fbbf24;
+  /* Signal Vermilion + Clearinghouse Neutrals */
+  --neon-cyan: #d9381e;
+  --neon-cyan-soft: rgba(217, 56, 30, 0.1);
+  --neon-lime: #15803d;
+  --neon-lime-soft: rgba(21, 128, 61, 0.1);
+  --neon-coral: #d9381e;
+  --neon-coral-soft: rgba(217, 56, 30, 0.1);
+  --neon-amber: #b45309;
 
-  --font-display: "Space Grotesk", ui-sans-serif, system-ui, sans-serif;
-  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+  --font-display: "Geist", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "Geist", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "Geist Mono", ui-monospace, SFMono-Regular, monospace;
 
-  --radius: 12px;
-  --radius-sm: 8px;
-  --sidebar-w: 248px;
-  --shadow-card: 0 1px 0 0 var(--highlight-top) inset, 0 12px 32px -16px rgba(0, 0, 0, 0.65);
+  --radius: 8px;
+  --radius-sm: 6px;
+  --sidebar-w: 244px;
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.04);
 }
 
-[data-theme="light"] {
-  color-scheme: light;
-  --bg: #f8fafc;
-  --bg-elevated: #f1f5f9;
-  --surface: #ffffff;
-  --surface-hover: #f8fafc;
-  --surface-code: #0b0f17;
-  --topbar-bg: rgba(248, 250, 252, 0.88);
-  --backdrop: rgba(15, 23, 42, 0.45);
-  --tooltip-bg: #0f172a;
-  --tooltip-border: #334155;
-  --tooltip-ink: #f8fafc;
+[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #0e0e10;
+  --bg-elevated: #141417;
+  --surface: #161618;
+  --surface-hover: #1e1e22;
+  --surface-code: #09090b;
+  --topbar-bg: rgba(14, 14, 16, 0.76);
+  --backdrop: rgba(0, 0, 0, 0.65);
+  --tooltip-bg: #161618;
+  --tooltip-border: #2a2a2e;
+  --tooltip-ink: #f4f4f5;
 
-  --ink: #0f172a;
-  --ink-secondary: #334155;
-  --ink-muted: #64748b;
+  --ink: #f4f4f5;
+  --ink-secondary: #d4d4d8;
+  --ink-muted: #a1a1a6;
 
-  --border: #e2e8f0;
-  --border-strong: #cbd5e1;
-  --highlight-top: rgba(255, 255, 255, 0.6);
-  --border-cyan: #a5f3fc;
-  --border-lime: #bbf7d0;
-  --border-coral: #fecdd3;
+  --border: #2a2a2e;
+  --border-strong: #3f3f46;
+  --highlight-top: rgba(255, 255, 255, 0.04);
+  --border-cyan: rgba(255, 92, 61, 0.32);
+  --border-lime: rgba(74, 222, 128, 0.3);
+  --border-coral: rgba(255, 92, 61, 0.36);
 
-  --neon-cyan: #0891b2;
-  --neon-cyan-soft: #ecfeff;
-  --neon-lime: #15803d;
-  --neon-lime-soft: #f0fdf4;
-  --neon-coral: #e11d48;
-  --neon-coral-soft: #fff1f2;
-  --shadow-card: 0 1px 3px rgba(15, 23, 42, 0.06);
+  --neon-cyan: #ff5c3d;
+  --neon-cyan-soft: rgba(255, 92, 61, 0.14);
+  --neon-lime: #4ade80;
+  --neon-lime-soft: rgba(74, 222, 128, 0.12);
+  --neon-coral: #ff5c3d;
+  --neon-coral-soft: rgba(255, 92, 61, 0.14);
+  --neon-amber: #fbbf24;
+  --shadow-card: 0 1px 0 0 var(--highlight-top) inset, 0 12px 32px -16px rgba(0, 0, 0, 0.6);
 }
 
 @media (prefers-reduced-motion: reduce) {

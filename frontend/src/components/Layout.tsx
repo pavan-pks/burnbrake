@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Link, useLocation } from "react-router-dom";
+import BurnBrakeLogo from "@/components/BurnBrakeLogo";
 import { GITHUB_URL, PROXY_BASE_URL, getOperatorKey, setOperatorKey } from "@/lib/api";
 import {
   IconAbout,
@@ -23,7 +24,7 @@ function readInitialTheme(): ThemeMode {
   } catch {
     // ignore storage access issues
   }
-  return "dark";
+  return "light";
 }
 
 const NAV_ITEMS = [
@@ -62,7 +63,7 @@ export default function Layout({ children }: { children: ReactNode }) {
       <aside className="sidebar">
         <div>
           <Link to="/" className="sidebar-brand">
-            <img src="/favicon.svg" alt="" width={24} height={24} />
+            <BurnBrakeLogo size={24} />
             <span>BurnBrake</span>
           </Link>
 

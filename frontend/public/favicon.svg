@@ -1,12 +1,13 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="none">
-  <title>BurnBrake</title>
-  <rect width="256" height="256" rx="56" fill="#090B0F"/>
-  <!-- Left severed circuit arc (outer r=76, inner r=48, center 128,128) -->
-  <path fill="#F1F5F9" d="M114 53.3A76 76 0 0 0 114 202.7V174.1A48 48 0 0 1 114 81.9V53.3Z"/>
-  <!-- Top-right active signal arc -->
-  <path fill="#22D3EE" d="M142 53.3V81.9A48 48 0 0 1 176 128H204A76 76 0 0 0 142 53.3Z"/>
-  <!-- Bottom-right severed arc fragment -->
-  <path fill="#F1F5F9" d="M142 174.1V202.7A76 76 0 0 0 198.2 156H168.4A48 48 0 0 1 142 174.1Z"/>
-  <!-- Vertical circuit breaker bar -->
-  <rect x="118" y="40" width="20" height="176" rx="10" fill="#FB7185"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-labelledby="title">
+  <title id="title">BurnBrake</title>
+  <style>
+    .loop { fill: #181818; }
+    .blade { fill: #d9381e; }
+    @media (prefers-color-scheme: dark) {
+      .loop { fill: #f4f4f5; }
+      .blade { fill: #ff5c3d; }
+    }
+  </style>
+  <path class="loop" d="M 224 128 A 96 96 0 1 1 128 32 L 128 72 A 56 56 0 1 0 184 128 Z"/>
+  <path class="blade" d="M 134 102 L 202 34 L 222 54 L 154 122 Z"/>
 </svg>

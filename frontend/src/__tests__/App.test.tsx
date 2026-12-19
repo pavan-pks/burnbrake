@@ -13,18 +13,18 @@ describe("BurnBrake web app", () => {
     localStorage.clear();
   });
 
-  it("toggles between dark and light themes", () => {
+  it("toggles between light and dark themes", () => {
     render(
       <MemoryRouter initialEntries={["/"]}>
         <App />
       </MemoryRouter>,
     );
-    const toggle = screen.getByRole("button", { name: "Switch to light theme" });
-    expect(document.documentElement.getAttribute("data-theme")).toBe("dark");
+    const toggle = screen.getByRole("button", { name: "Switch to dark theme" });
+    expect(document.documentElement.getAttribute("data-theme")).toBe("light");
 
     fireEvent.click(toggle);
-    expect(document.documentElement.getAttribute("data-theme")).toBe("light");
-    expect(screen.getByRole("button", { name: "Switch to dark theme" })).toBeInTheDocument();
+    expect(document.documentElement.getAttribute("data-theme")).toBe("dark");
+    expect(screen.getByRole("button", { name: "Switch to light theme" })).toBeInTheDocument();
   });
 
   it("renders the Home landing page with headline and primary actions", () => {
