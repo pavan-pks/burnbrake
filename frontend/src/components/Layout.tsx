@@ -1,6 +1,17 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { GITHUB_URL, PROXY_BASE_URL, getOperatorKey, setOperatorKey } from "@/lib/api";
+import {
+  IconAbout,
+  IconAudit,
+  IconConsole,
+  IconDocs,
+  IconGitHub,
+  IconMoon,
+  IconOverview,
+  IconPower,
+  IconSun,
+} from "@/components/Icons";
 
 const THEME_STORAGE_KEY = "burnbrake_theme";
 type ThemeMode = "light" | "dark";
@@ -16,11 +27,11 @@ function readInitialTheme(): ThemeMode {
 }
 
 const NAV_ITEMS = [
-  { to: "/", label: "Overview" },
-  { to: "/console", label: "Gateway Console" },
-  { to: "/audit", label: "Multi-Agent Audit" },
-  { to: "/docs", label: "Docs" },
-  { to: "/about", label: "About" },
+  { to: "/", label: "Overview", Icon: IconOverview },
+  { to: "/console", label: "Gateway Console", Icon: IconConsole },
+  { to: "/audit", label: "Multi-Agent Audit", Icon: IconAudit },
+  { to: "/docs", label: "Docs", Icon: IconDocs },
+  { to: "/about", label: "About", Icon: IconAbout },
 ] as const;
 
 export default function Layout({ children }: { children: ReactNode }) {
@@ -56,14 +67,15 @@ export default function Layout({ children }: { children: ReactNode }) {
           </Link>
 
           <nav className="sidebar-nav" aria-label="Primary">
-            {NAV_ITEMS.map((item) => (
+            {NAV_ITEMS.map(({ to, label, Icon }) => (
               <Link
-                key={item.to}
-                to={item.to}
-                aria-current={pathname === item.to ? "page" : undefined}
-                className={`sidebar-link${pathname === item.to ? " active" : ""}`}
+                key={to}
+                to={to}
+                aria-current={pathname === to ? "page" : undefined}
+                className={`sidebar-link${pathname === to ? " active" : ""}`}
               >
-                {item.label}
+                <Icon size={16} />
+                <span>{label}</span>
               </Link>
             ))}
           </nav>
@@ -87,7 +99,8 @@ export default function Layout({ children }: { children: ReactNode }) {
             className="btn btn-sm"
             style={{ marginTop: 6 }}
           >
-            GitHub Repository
+            <IconGitHub />
+            <span>GitHub Repository</span>
           </a>
         </div>
       </aside>
@@ -95,7 +108,10 @@ export default function Layout({ children }: { children: ReactNode }) {
       <div className="main-wrap">
         <header className="topbar">
           <div className="row">
-            <span className="pill">Control plane</span>
+            <span className="pill">
+              <IconPower size={13} />
+              <span>Control plane</span>
+            </span>
             <span className="mono muted" style={{ fontSize: "0.78rem" }}>
               Inline AI spend firewall
             </span>
@@ -117,13 +133,16 @@ export default function Layout({ children }: { children: ReactNode }) {
               aria-label={`Switch to ${theme === "light" ? "dark" : "light"} theme`}
               title={`Switch to ${theme === "light" ? "dark" : "light"} theme`}
             >
-              {theme === "light" ? "Dark" : "Light"}
+              {theme === "light" ? <IconMoon /> : <IconSun />}
+              <span>{theme === "light" ? "Dark" : "Light"}</span>
             </button>
             <Link to="/docs" className="btn btn-sm">
-              Docs
+              <IconDocs size={14} />
+              <span>Docs</span>
             </Link>
             <Link to="/console" className="btn btn-sm btn-cyan">
-              Open Console
+              <IconConsole size={14} />
+              <span>Open Console</span>
             </Link>
           </div>
         </header>

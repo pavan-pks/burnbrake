@@ -12,6 +12,7 @@ import {
 } from "recharts";
 import MetricCard from "@/components/MetricCard";
 import SectionCard from "@/components/SectionCard";
+import { IconPlay } from "@/components/Icons";
 import {
   applyPolicyFixes,
   getAgents,
@@ -178,7 +179,8 @@ export default function Audit() {
             disabled={!agentId || running}
             onClick={() => void onRun()}
           >
-            {running ? "Running audit..." : "Run Audit"}
+            <IconPlay />
+            <span>{running ? "Running audit..." : "Run Audit"}</span>
           </button>
         </div>
       </header>
@@ -273,18 +275,18 @@ export default function Audit() {
           <div style={{ width: "100%", height: 220 }}>
             <ResponsiveContainer>
               <BarChart data={wasteChartData}>
-                <CartesianGrid stroke="#e5e2d9" strokeDasharray="3 3" />
-                <XAxis dataKey="category" tick={{ fontSize: 12, fill: "#6b6962" }} />
-                <YAxis tick={{ fontSize: 12, fill: "#6b6962" }} />
+                <CartesianGrid stroke="rgba(255,255,255,0.06)" strokeDasharray="3 3" />
+                <XAxis dataKey="category" tick={{ fontSize: 12, fill: "#7c8aa0" }} />
+                <YAxis tick={{ fontSize: 12, fill: "#7c8aa0" }} />
                 <Tooltip
                   contentStyle={{
-                    backgroundColor: "#ffffff",
-                    border: "1px solid #e5e2d9",
-                    borderRadius: "6px",
-                    color: "#141413",
+                    backgroundColor: "#0e121a",
+                    border: "1px solid rgba(255,255,255,0.14)",
+                    borderRadius: "8px",
+                    color: "#f1f5f9",
                   }}
                 />
-                <Bar dataKey="usd" name="Recoverable ($)" fill="#d97757" radius={[4, 4, 0, 0]} animationDuration={650} />
+                <Bar dataKey="usd" name="Recoverable ($)" fill="#fb7185" radius={[4, 4, 0, 0]} animationDuration={650} />
               </BarChart>
             </ResponsiveContainer>
           </div>

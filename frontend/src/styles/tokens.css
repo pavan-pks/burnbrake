@@ -1,34 +1,34 @@
-/* Swiss-Claude Design System: warm alabaster light + warm charcoal dark */
+/* Obsidian & Signal Copper Design System: crisp editorial light + deep obsidian dark */
 
 :root {
-  --bg: #faf9f5;
-  --bg-elevated: #f3f1ea;
+  --bg: #f8f7f4;
+  --bg-elevated: #efede8;
   --surface: #ffffff;
-  --surface-hover: #f7f5ef;
-  --surface-code: #141413;
-  --topbar-bg: rgba(250, 249, 245, 0.9);
+  --surface-hover: #f4f2ed;
+  --surface-code: #0e1014;
+  --topbar-bg: rgba(248, 247, 244, 0.9);
 
-  --ink: #141413;
-  --ink-secondary: #3d3c38;
-  --ink-muted: #6b6962;
+  --ink: #111318;
+  --ink-secondary: #2e333d;
+  --ink-muted: #5f6673;
 
-  --border: #e5e2d9;
-  --border-strong: #cbc6b8;
-  --border-cyan: #f2cabd;
-  --border-lime: #bfe0c8;
-  --border-coral: #f5c2c2;
+  --border: #e2dfd7;
+  --border-strong: #c8c3b8;
+  --border-cyan: #f4c6b8;
+  --border-lime: #b5e3c6;
+  --border-coral: #f5bebe;
 
   /* Semantic & Brand Accents */
-  --neon-cyan: #d97757;
-  --neon-cyan-soft: #fbeee9;
-  --neon-lime: #2e6f40;
-  --neon-lime-soft: #ebf4ee;
-  --neon-coral: #b91c1c;
+  --neon-cyan: #d9532f;
+  --neon-cyan-soft: #fdece7;
+  --neon-lime: #15803d;
+  --neon-lime-soft: #eaf7ef;
+  --neon-coral: #dc2626;
   --neon-coral-soft: #fef2f2;
 
-  --font-display: "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif;
-  --font-sans: "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif;
-  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
+  --font-display: "Space Grotesk", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
 
   --radius: 8px;
   --radius-sm: 6px;
@@ -37,27 +37,27 @@
 
 [data-theme="dark"] {
   color-scheme: dark;
-  --bg: #141413;
-  --bg-elevated: #1c1b18;
-  --surface: #22211d;
-  --surface-hover: #2b2a25;
-  --surface-code: #0d0d0b;
-  --topbar-bg: rgba(20, 20, 19, 0.9);
+  --bg: #0e1014;
+  --bg-elevated: #15181e;
+  --surface: #1b1f27;
+  --surface-hover: #232833;
+  --surface-code: #090a0d;
+  --topbar-bg: rgba(14, 16, 20, 0.9);
 
-  --ink: #faf9f5;
-  --ink-secondary: #d4d1c7;
-  --ink-muted: #9a968c;
+  --ink: #f3f4f6;
+  --ink-secondary: #d1d5db;
+  --ink-muted: #9ca3af;
 
-  --border: #33312b;
-  --border-strong: #4a473f;
-  --border-cyan: rgba(217, 119, 87, 0.4);
-  --border-lime: rgba(74, 222, 128, 0.35);
+  --border: #2a303c;
+  --border-strong: #3e4656;
+  --border-cyan: rgba(234, 106, 71, 0.42);
+  --border-lime: rgba(34, 197, 94, 0.35);
   --border-coral: rgba(248, 113, 113, 0.35);
 
-  --neon-cyan: #e08263;
-  --neon-cyan-soft: rgba(217, 119, 87, 0.16);
-  --neon-lime: #4ade80;
-  --neon-lime-soft: rgba(74, 222, 128, 0.14);
+  --neon-cyan: #ea6a47;
+  --neon-cyan-soft: rgba(234, 106, 71, 0.16);
+  --neon-lime: #22c55e;
+  --neon-lime-soft: rgba(34, 197, 94, 0.14);
   --neon-coral: #f87171;
   --neon-coral-soft: rgba(248, 113, 113, 0.14);
 }

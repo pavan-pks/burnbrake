@@ -9,6 +9,7 @@ import {
   YAxis,
 } from "recharts";
 import type { AgentPolicy, AnalyticsResponse, CallRecord } from "../lib/api";
+import { IconDownload, IconInspect } from "./Icons";
 
 interface CallTracePanelProps {
   calls: CallRecord[];
@@ -19,11 +20,11 @@ interface CallTracePanelProps {
 type StatusFilter = "all" | "allowed" | "403" | "429";
 
 const TOOLTIP_STYLE = {
-  background: "#141413",
-  border: "1px solid #2a2926",
+  background: "#0e1014",
+  border: "1px solid #2a303c",
   borderRadius: "8px",
   fontSize: "12px",
-  color: "#faf9f5",
+  color: "#f3f4f6",
 };
 
 function usd(value: number | undefined | null): string {
@@ -326,7 +327,8 @@ export function CallTracePanel({ calls, analytics, agents }: CallTracePanelProps
               onClick={handleExportCsv}
               disabled={filteredCalls.length === 0}
             >
-              Export CSV
+              <IconDownload />
+              <span>Export CSV</span>
             </button>
             <button
               type="button"
@@ -334,7 +336,8 @@ export function CallTracePanel({ calls, analytics, agents }: CallTracePanelProps
               onClick={handleExportJson}
               disabled={filteredCalls.length === 0}
             >
-              Export JSON
+              <IconDownload />
+              <span>Export JSON</span>
             </button>
           </div>
         </div>
@@ -464,7 +467,8 @@ export function CallTracePanel({ calls, analytics, agents }: CallTracePanelProps
                             setSelectedCall(c);
                           }}
                         >
-                          Inspect
+                          <IconInspect />
+                          <span>Inspect</span>
                         </button>
                       </td>
                     </tr>

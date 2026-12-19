@@ -1,6 +1,7 @@
 import { Link } from "react-router-dom";
 import MetricCard from "@/components/MetricCard";
 import SectionCard from "@/components/SectionCard";
+import { IconAudit, IconConsole, IconDocs, IconGitHub, IconPower } from "@/components/Icons";
 import { GITHUB_URL, PROXY_BASE_URL } from "@/lib/api";
 
 const GATES = [
@@ -23,16 +24,20 @@ export default function Home() {
             </p>
             <div className="row" style={{ marginTop: 6 }}>
               <Link to="/console" className="btn btn-cyan">
-                Open Console
+                <IconConsole size={15} />
+                <span>Open Console</span>
               </Link>
               <Link to="/audit" className="btn">
-                Multi-Agent Audit
+                <IconAudit size={15} />
+                <span>Multi-Agent Audit</span>
               </Link>
               <Link to="/docs" className="btn">
-                Read Docs
+                <IconDocs size={15} />
+                <span>Read Docs</span>
               </Link>
               <a href={GITHUB_URL} target="_blank" rel="noreferrer" className="btn">
-                GitHub
+                <IconGitHub size={15} />
+                <span>GitHub</span>
               </a>
             </div>
           </div>
@@ -48,7 +53,10 @@ export default function Home() {
               gap: 10,
             }}
           >
-            <span className="pill">Proxy base URL</span>
+            <span className="pill">
+              <IconPower size={13} />
+              <span>Proxy base URL</span>
+            </span>
             <code className="mono" style={{ fontSize: "0.82rem", color: "var(--neon-cyan)" }}>
               {PROXY_BASE_URL}
             </code>

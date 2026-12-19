@@ -1,8 +1,20 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="none">
   <title>BurnBrake</title>
-  <rect width="256" height="256" rx="56" fill="#D97757"/>
-  <!-- Minimalist Swiss radial-break icon: 2 clean geometric arcs + center node -->
-  <path fill="#FAF9F5" d="M128 52A76 76 0 0 0 52 128H84A44 44 0 0 1 128 84V52Z"/>
-  <path fill="#FAF9F5" d="M128 204A76 76 0 0 0 204 128H172A44 44 0 0 1 128 172V204Z"/>
-  <circle cx="128" cy="128" r="20" fill="#141413"/>
+  <rect width="256" height="256" rx="56" fill="#0E1014"/>
+  <!-- Simple power button circuit breaker -->
+  <path
+    d="M174 74 A68 68 0 1 1 82 74"
+    stroke="#EA6A47"
+    stroke-width="24"
+    stroke-linecap="round"
+  />
+  <line
+    x1="128"
+    y1="44"
+    x2="128"
+    y2="124"
+    stroke="#F8F7F4"
+    stroke-width="24"
+    stroke-linecap="round"
+  />
 </svg>
