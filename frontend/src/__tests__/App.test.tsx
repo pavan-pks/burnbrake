@@ -9,6 +9,22 @@ describe("BurnBrake web app", () => {
     cleanup();
     vi.restoreAllMocks();
     setOperatorKey("");
+    document.documentElement.removeAttribute("data-theme");
+    localStorage.clear();
+  });
+
+  it("toggles between light and dark themes", () => {
+    render(
+      <MemoryRouter initialEntries={["/"]}>
+        <App />
+      </MemoryRouter>,
+    );
+    const toggle = screen.getByRole("button", { name: "Switch to dark theme" });
+    expect(document.documentElement.getAttribute("data-theme")).toBe("light");
+
+    fireEvent.click(toggle);
+    expect(document.documentElement.getAttribute("data-theme")).toBe("dark");
+    expect(screen.getByRole("button", { name: "Switch to light theme" })).toBeInTheDocument();
   });
 
   it("renders the Home landing page with headline and primary actions", () => {
@@ -214,6 +230,7 @@ describe("BurnBrake web app", () => {
     await waitFor(() => {
       expect(screen.getByText(/Intercepted calls \(2 of 2\)/)).toBeInTheDocument();
     });
+    expect(screen.getByText("Per-agent spend vs. hard cap")).toBeInTheDocument();
 
     fireEvent.change(statusSelect, { target: { value: "403" } });
     expect(screen.getByText(/Intercepted calls \(1 of 2\)/)).toBeInTheDocument();

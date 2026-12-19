@@ -101,6 +101,26 @@ export function CallTracePanel({ calls, analytics, agents }: CallTracePanelProps
 
   const byModel = analytics?.by_model ?? [];
 
+  const budgetRows = useMemo(() => {
+    return [...agents]
+      .map((a) => {
+        const spend = Number(a.spend_usd ?? 0);
+        const cap = Number(a.budget_limit_usd ?? 0);
+        const pct = cap > 0 ? Math.min(100, (spend / cap) * 100) : 0;
+        const over = cap > 0 && spend > cap;
+        return {
+          agent_id: a.agent_id,
+          spend,
+          cap,
+          pct,
+          over,
+          tripped: a.circuit_tripped,
+          paused: a.is_paused,
+        };
+      })
+      .sort((a, b) => b.pct - a.pct);
+  }, [agents]);
+
   const handleExportCsv = () => {
     const header = [
       "id",
@@ -176,16 +196,16 @@ export function CallTracePanel({ calls, analytics, agents }: CallTracePanelProps
             <div style={{ width: "100%", height: 210 }}>
               <ResponsiveContainer>
                 <BarChart data={byModel} margin={{ top: 8, right: 12, left: -12, bottom: 0 }}>
-                  <CartesianGrid stroke="#e5e2d9" strokeDasharray="3 3" vertical={false} />
-                  <XAxis dataKey="model" tick={{ fontSize: 11, fill: "#6b6962" }} />
-                  <YAxis tick={{ fontSize: 11, fill: "#6b6962" }} allowDecimals={false} />
+                  <CartesianGrid stroke="var(--border)" strokeDasharray="3 3" vertical={false} />
+                  <XAxis dataKey="model" tick={{ fontSize: 11, fill: "var(--ink-muted)" }} />
+                  <YAxis tick={{ fontSize: 11, fill: "var(--ink-muted)" }} allowDecimals={false} />
                   <Tooltip
                     contentStyle={TOOLTIP_STYLE}
                     formatter={(value: number, name: string) =>
                       name === "spend_usd" ? [usd(value), "Spend"] : [value, "Calls"]
                     }
                   />
-                  <Bar dataKey="calls" name="Calls" fill="#d97757" radius={[4, 4, 0, 0]} />
+                  <Bar dataKey="calls" name="Calls" fill="var(--neon-cyan)" radius={[4, 4, 0, 0]} />
                 </BarChart>
               </ResponsiveContainer>
             </div>
@@ -229,6 +249,66 @@ export function CallTracePanel({ calls, analytics, agents }: CallTracePanelProps
             </div>
           )}
         </div>
+      </div>
+
+      <div className="card">
+        <div className="row-between" style={{ marginBottom: "12px" }}>
+          <div>
+            <div className="eyebrow">Budget headroom</div>
+            <h3 style={{ margin: "2px 0 0", fontSize: "1rem" }}>Per-agent spend vs. hard cap</h3>
+          </div>
+          {analytics?.summary && (
+            <span className="pill pill-lime mono numeric">
+              Saved {usd(analytics.summary.total_saved_usd)} counterfactual
+            </span>
+          )}
+        </div>
+        {budgetRows.length === 0 ? (
+          <div className="muted" style={{ fontSize: "0.875rem" }}>
+            Register an agent policy above to track live cap utilization.
+          </div>
+        ) : (
+          <div className="stack" style={{ gap: "10px" }}>
+            {budgetRows.map((row) => (
+              <div key={row.agent_id} style={{ display: "grid", gap: "5px" }}>
+                <div className="row-between" style={{ fontSize: "0.82rem" }}>
+                  <div className="row" style={{ gap: "8px" }}>
+                    <span className="mono">{row.agent_id}</span>
+                    {row.tripped && <span className="pill pill-coral">Circuit tripped</span>}
+                    {!row.tripped && row.paused && <span className="pill">Paused</span>}
+                  </div>
+                  <span className="mono numeric muted">
+                    {usd(row.spend)} / {row.cap > 0 ? `$${row.cap.toFixed(2)}` : "Uncapped"} (
+                    {row.pct.toFixed(0)}%)
+                  </span>
+                </div>
+                <div
+                  style={{
+                    height: "8px",
+                    borderRadius: "999px",
+                    background: "var(--bg-elevated)",
+                    border: "1px solid var(--border)",
+                    overflow: "hidden",
+                  }}
+                >
+                  <div
+                    style={{
+                      width: `${Math.max(row.spend > 0 ? 2 : 0, row.pct)}%`,
+                      height: "100%",
+                      background:
+                        row.over || row.tripped
+                          ? "var(--neon-coral)"
+                          : row.pct >= 80
+                            ? "var(--neon-cyan)"
+                            : "var(--neon-lime)",
+                      transition: "width 240ms ease",
+                    }}
+                  />
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
 
       <div className="card">

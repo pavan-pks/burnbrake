@@ -1,6 +1,19 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { GITHUB_URL, PROXY_BASE_URL, getOperatorKey, setOperatorKey } from "@/lib/api";
+
+const THEME_STORAGE_KEY = "burnbrake_theme";
+type ThemeMode = "light" | "dark";
+
+function readInitialTheme(): ThemeMode {
+  try {
+    const saved = localStorage.getItem(THEME_STORAGE_KEY);
+    if (saved === "dark" || saved === "light") return saved;
+  } catch {
+    // ignore storage access issues
+  }
+  return "light";
+}
 
 const NAV_ITEMS = [
   { to: "/", label: "Overview" },
@@ -13,10 +26,24 @@ const NAV_ITEMS = [
 export default function Layout({ children }: { children: ReactNode }) {
   const { pathname } = useLocation();
   const [opKey, setOpKey] = useState(() => getOperatorKey());
+  const [theme, setTheme] = useState<ThemeMode>(() => readInitialTheme());
+
+  useEffect(() => {
+    document.documentElement.setAttribute("data-theme", theme);
+    try {
+      localStorage.setItem(THEME_STORAGE_KEY, theme);
+    } catch {
+      // ignore storage access issues
+    }
+  }, [theme]);
 
   const onOpKeyChange = (val: string) => {
     setOpKey(val);
     setOperatorKey(val);
+  };
+
+  const toggleTheme = () => {
+    setTheme((prev) => (prev === "light" ? "dark" : "light"));
   };
 
   return (
@@ -83,6 +110,15 @@ export default function Layout({ children }: { children: ReactNode }) {
               className="input mono"
               style={{ width: 190, minHeight: 30, padding: "4px 10px", fontSize: "0.78rem" }}
             />
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={toggleTheme}
+              aria-label={`Switch to ${theme === "light" ? "dark" : "light"} theme`}
+              title={`Switch to ${theme === "light" ? "dark" : "light"} theme`}
+            >
+              {theme === "light" ? "Dark" : "Light"}
+            </button>
             <Link to="/docs" className="btn btn-sm">
               Docs
             </Link>
