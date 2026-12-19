@@ -72,3 +72,19 @@ def test_downgraded_invalid_json_automatically_retries_frontier(monkeypatch):
         assert body["model"] == "gpt-4o"
         assert body["choices"][0]["message"]["content"] == '{"status": "ok"}'
         assert body["burnbrake"]["fallback_triggered"] is True
+
+
+def test_groq_pricing_downgrade_and_audit_model_selection(monkeypatch):
+    from agents.model_router import select_audit_model
+
+    instant_cost = proxy_mod.compute_simulated_cost("llama-3.1-8b-instant", 1_000_000, 1_000_000)
+    versatile_cost = proxy_mod.compute_simulated_cost("llama-3.3-70b-versatile", 1_000_000, 1_000_000)
+    assert round(instant_cost, 4) == 0.13
+    assert round(versatile_cost, 4) == 1.38
+    assert proxy_mod._downgraded_model_for_key("llama-3.3-70b-versatile", "gsk_test_123") == "groq/llama-3.1-8b-instant"
+
+    monkeypatch.setenv("GROQ_API_KEY", "gsk_live_abc")
+    assert select_audit_model() == "groq/llama-3.1-8b-instant"
+
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    assert select_audit_model() == "gemini/gemini-3.5-flash-lite"

@@ -161,6 +161,7 @@ export default function VirtualKeysPanel({ agents }: { agents: Agent[] }) {
               <option value="openai">OpenAI</option>
               <option value="anthropic">Anthropic</option>
               <option value="gemini">Google Gemini</option>
+              <option value="groq">Groq</option>
             </select>
           </div>
           <div className="flex gap-2">

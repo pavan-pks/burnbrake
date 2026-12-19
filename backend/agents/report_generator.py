@@ -2,6 +2,8 @@ from typing import Any
 
 import litellm
 
+from agents.model_router import select_audit_model
+
 litellm.drop_params = True
 
 from agents.schemas import (
@@ -78,7 +80,7 @@ def report_generator_node(state: BurnBrakeState) -> dict[str, Any]:
             "5. Recommended Policy Fixes (Circuit Breaker + Auto-Downgrade)\n"
         )
         response = litellm.completion(
-            model="gemini/gemini-3.5-flash-lite",
+            model=select_audit_model(),
             messages=[{"role": "user", "content": prompt}],
             num_retries=0,
             timeout=10,

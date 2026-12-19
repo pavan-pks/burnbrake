@@ -27,7 +27,7 @@ from events import broker
 
 router = APIRouter()
 
-CHEAP_KEYWORDS = ("mini", "flash", "lite", "haiku")
+CHEAP_KEYWORDS = ("mini", "flash", "lite", "haiku", "8b", "instant")
 DEMO_PLACEHOLDER_KEYS = {"", "demo", "burnbrake", "test", "sk-demo", "dummy", "none", "null"}
 
 
@@ -154,6 +154,8 @@ MODEL_PRICING_PER_1M: list[tuple[str, tuple[float, float]]] = [
     ("gemini-2.5-pro", (1.25, 10.00)),
     ("gemini-2.5-flash", (0.15, 0.60)),
     ("gemini-3.5-flash-lite", (0.10, 0.40)),
+    ("llama-3.3-70b-versatile", (0.59, 0.79)),
+    ("llama-3.1-8b-instant", (0.05, 0.08)),
 ]
 
 
@@ -201,6 +203,8 @@ def _downgraded_model_for_key(requested_model: str, caller_api_key: Optional[str
         return "claude-3-5-haiku-latest"
     if caller_api_key.startswith("AIza"):
         return "gemini/gemini-3.5-flash-lite"
+    if caller_api_key.startswith("gsk_"):
+        return "groq/llama-3.1-8b-instant"
     return "gpt-4o-mini"
 
 

@@ -1,4 +1,5 @@
 import json
+import os
 import re
 from typing import Any
 
@@ -9,7 +10,14 @@ litellm.drop_params = True
 from agents.schemas import BurnBrakeState, ModelRouterFlag, ModelRouterOutput
 from database import get_calls_for_agent
 
-CHEAP_KEYWORDS = ("mini", "flash", "lite")
+CHEAP_KEYWORDS = ("mini", "flash", "lite", "haiku", "8b", "instant")
+
+
+def select_audit_model() -> str:
+    """Prefer Groq when GROQ_API_KEY is configured (avoids Gemini geo-blocks on Render)."""
+    if os.getenv("GROQ_API_KEY", "").strip():
+        return "groq/llama-3.1-8b-instant"
+    return "gemini/gemini-3.5-flash-lite"
 
 
 def _is_expensive_model(model_name: str) -> bool:
@@ -87,7 +95,7 @@ def model_router_node(state: BurnBrakeState) -> dict[str, Any]:
         scores_by_id: dict[int, int] = {}
         try:
             response = litellm.completion(
-                model="gemini/gemini-3.5-flash-lite",
+                model=select_audit_model(),
                 messages=[{"role": "user", "content": scoring_prompt}],
                 num_retries=0,
                 timeout=10,

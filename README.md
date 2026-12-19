@@ -193,13 +193,30 @@ Deterministic invariants (`blocked_429`, `saved_usd`, `savings_pct`) reproduce i
 | Inline block latency (hardware-dependent) | **~3.5–12 ms** (`11.56 ms` dev / `~3.6 ms` Linux) | `MEASURED` |
 | Invariant & concurrency test suite | **10 / 10 passed** | `MEASURED` |
 
+### v2 Additions & Deterministic Gate Evaluation
+
+BurnBrake v2 adds **Virtual Keys (`bb_live_...`) + Fernet vault**, **Purpose-Bound `HTTP 403` blocking (`allowed_purpose`)**, **Groq provider & audit LLM support** (`GROQ_API_KEY` automatically routes LangGraph audits to `groq/llama-3.1-8b-instant` to avoid Gemini geo-blocks), **per-model pricing + automatic frontier fallback** on malformed JSON/tool calls, and **live cap-tied spend projections** (`/api/projections`).
+
+Measured via `python tests/eval_gates.py` (deterministic offline path, no external API keys required; `1.16 ms` total runtime on dev machine):
+
+| Gate | Cases | Key Metric | False-Positive Rate |
+|---|---:|---|---|
+| Purpose Guard (`OFF_SCOPE` / HTTP 403) | 20 | Precision 100.0% / Recall 100.0% | 0.0% (0/10) |
+| Exact-Prompt Loop Breaker (`_PromptLoopCache` / HTTP 429) | 15 | Retry Catch Rate 100.0% | 0.0% |
+| Frontier Fallback Validator (`_needs_frontier_fallback`) | 8 | Accuracy 100.0% | — |
+
 ### Reproduce Locally in 30 Seconds
 
 ```bash
 cd backend
-pip install -r requirements.txt
-pytest tests/test_invariants.py -v          # expects: 10 passed
+pip install -r requirements.txt pytest
+pytest tests -v                             # expects: 17 passed, 2 skipped (real-Postgres runs in CI when TEST_DATABASE_URL is set)
+python tests/eval_gates.py                  # deterministic gate precision/recall/FPR table
 python tests/benchmark_proxy.py             # expects: blocked_429=27, savings_pct=84.3
+
+cd ../frontend
+npm test                                    # Vitest + RTL component tests (2 passed)
+npm run test:e2e                            # Playwright Chromium E2E suite (1 passed)
 ```
 
 ---
