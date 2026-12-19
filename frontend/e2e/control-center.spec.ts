@@ -65,6 +65,7 @@ const MOCK_PROJECTIONS = {
 };
 
 async function installApiMocks(page: Page) {
+  let agentsState = MOCK_AGENTS.map((a) => ({ ...a }));
   let creds: Array<{ id: number; label: string; provider: string; key_hint: string }> = [];
   let vkeys: Array<{
     id: number;
@@ -99,7 +100,7 @@ async function installApiMocks(page: Page) {
       return route.fulfill({
         json: {
           analytics: MOCK_ANALYTICS,
-          agents: MOCK_AGENTS,
+          agents: agentsState,
           calls: [
             {
               id: 1,
@@ -121,7 +122,26 @@ async function installApiMocks(page: Page) {
       });
     }
     if (path === "/api/agents") {
-      return route.fulfill({ json: { agents: MOCK_AGENTS } });
+      return route.fulfill({ json: { agents: agentsState } });
+    }
+    if (path.startsWith("/api/policies/") && method === "PUT") {
+      const targetId = path.split("/").pop() || "";
+      const body = req.postDataJSON() as {
+        budget_limit_usd: number;
+        rate_limit_rpm: number;
+        allowed_purpose?: string;
+      };
+      agentsState = agentsState.map((a) =>
+        a.agent_id === targetId
+          ? {
+              ...a,
+              budget_limit_usd: body.budget_limit_usd,
+              rate_limit_rpm: body.rate_limit_rpm,
+              allowed_purpose: body.allowed_purpose ?? a.allowed_purpose,
+            }
+          : a,
+      );
+      return route.fulfill({ json: agentsState.find((a) => a.agent_id === targetId) ?? {} });
     }
     if (path === "/api/analytics") {
       return route.fulfill({ json: MOCK_ANALYTICS });
@@ -210,8 +230,17 @@ test("Control Center renders live projections and virtual key custody flow", asy
   await expect(page.getByRole("heading", { name: /Virtual keys/i })).toBeVisible();
   await expect(page.getByText("SQL analytics and read-only BI queries")).toBeVisible();
 
-  // Store an encrypted upstream credential
-  await page.getByLabel("Upstream API key").fill("sk-upstream-e2e-1234");
+  // Edit allowed_purpose inline on sql-analyst
+  await page.getByRole("button", { name: "Edit limits" }).first().click();
+  await page
+    .getByLabel("Allowed purpose for sql-analyst")
+    .fill("Read-only Postgres reporting only");
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByText("Read-only Postgres reporting only")).toBeVisible();
+
+  // Store an encrypted Groq upstream credential
+  await page.getByLabel("Upstream provider").selectOption("groq");
+  await page.getByLabel("Upstream API key").fill("gsk_upstream_e2e_1234");
   await page.getByRole("button", { name: "Store key" }).click();
 
   // Issue a bb_live_ virtual key

@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { render, screen } from "@testing-library/react";
 import CallLogTable from "@/components/CallLogTable";
+import LiveFirewallLog from "@/components/LiveFirewallLog";
 import SpendTicker from "@/components/SpendTicker";
-import type { Analytics, CallRecord, SpendProjection } from "@/lib/api";
+import type { Analytics, CallRecord, SpendProjection, StreamEvent } from "@/lib/api";
 
 describe("BurnBrake Control Center components", () => {
   it("renders projected 24h spend and cap exhaustion runway in SpendTicker", () => {
@@ -60,5 +61,30 @@ describe("BurnBrake Control Center components", () => {
     render(<CallLogTable calls={calls} />);
     expect(screen.getByText("Blocked (429)")).toBeInTheDocument();
     expect(screen.getByText("Saved $0.0150")).toBeInTheDocument();
+  });
+
+  it("renders OFF_SCOPE (403) blocks and enforcement state in LiveFirewallLog", () => {
+    const logs: StreamEvent[] = [
+      {
+        type: "blocked",
+        timestamp: "2026-12-19T05:00:00Z",
+        agent_id: "finance-bot",
+        requested_model: "gpt-4o",
+        served_model: "burnbrake-gateway-block",
+        actual_cost_usd: 0,
+        unprotected_cost_usd: 0.012,
+        saved_usd: 0.012,
+        status: "blocked",
+        reason: "OFF_SCOPE: prompt outside allowed purpose",
+        log_line: "BLOCKED (403) — finance-bot (gpt-4o) | OFF_SCOPE | saved $0.0120",
+      },
+    ];
+
+    render(<LiveFirewallLog logs={logs} streamConnected={true} workbenchEnabled={true} />);
+    expect(screen.getByText("SSE connected")).toBeInTheDocument();
+    expect(screen.getByText("Enforcement active")).toBeInTheDocument();
+    expect(
+      screen.getByText("BLOCKED (403) — finance-bot (gpt-4o) | OFF_SCOPE | saved $0.0120"),
+    ).toBeInTheDocument();
   });
 });
