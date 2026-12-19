@@ -1,11 +1,11 @@
 import { type ReactNode } from "react";
 import { Link, useLocation } from "react-router-dom";
-import { GITHUB_URL } from "@/lib/api";
+import { GITHUB_URL, PROXY_BASE_URL } from "@/lib/api";
 
-const NAV_LINKS = [
-  { to: "/", label: "Home" },
-  { to: "/console", label: "Console" },
-  { to: "/audit", label: "Audit" },
+const NAV_ITEMS = [
+  { to: "/", label: "Overview" },
+  { to: "/console", label: "Gateway Console" },
+  { to: "/audit", label: "Multi-Agent Audit" },
   { to: "/docs", label: "Docs" },
   { to: "/about", label: "About" },
 ] as const;
@@ -14,67 +14,71 @@ export default function Layout({ children }: { children: ReactNode }) {
   const { pathname } = useLocation();
 
   return (
-    <div>
-      <a className="skip-link" href="#main">
-        Skip to content
-      </a>
-
-      <header className="site-header">
-        <div className="container site-header-inner">
-          <Link to="/" className="brand">
+    <div className="app-shell">
+      <aside className="sidebar">
+        <div>
+          <Link to="/" className="sidebar-brand">
             <img src="/favicon.svg" alt="" width={24} height={24} />
             <span>BurnBrake</span>
           </Link>
 
-          <nav className="nav" aria-label="Primary">
-            {NAV_LINKS.map((item) => (
+          <nav className="sidebar-nav" aria-label="Primary">
+            {NAV_ITEMS.map((item) => (
               <Link
                 key={item.to}
                 to={item.to}
                 aria-current={pathname === item.to ? "page" : undefined}
-                className={`nav-link${pathname === item.to ? " active" : ""}`}
+                className={`sidebar-link${pathname === item.to ? " active" : ""}`}
               >
                 {item.label}
               </Link>
             ))}
           </nav>
+        </div>
 
-          <div className="header-actions">
-            <a
-              href={GITHUB_URL}
-              target="_blank"
-              rel="noreferrer"
-              className="btn btn-sm"
-            >
-              GitHub
-            </a>
-            <Link to="/console" className="btn btn-sm btn-primary">
+        <div className="sidebar-foot">
+          <div style={{ fontSize: "0.75rem", color: "var(--ink-muted)" }}>
+            Proxy Endpoint
+          </div>
+          <div
+            className="mono truncate"
+            style={{ fontSize: "0.75rem", color: "var(--neon-cyan)" }}
+            title={PROXY_BASE_URL}
+          >
+            {PROXY_BASE_URL}
+          </div>
+          <a
+            href={GITHUB_URL}
+            target="_blank"
+            rel="noreferrer"
+            className="btn btn-sm"
+            style={{ marginTop: 6 }}
+          >
+            GitHub Repository
+          </a>
+        </div>
+      </aside>
+
+      <div className="main-wrap">
+        <header className="topbar">
+          <div className="row">
+            <span className="pill pill-cyan">v2 Control Plane</span>
+            <span className="mono muted" style={{ fontSize: "0.78rem" }}>
+              OpenAI-compatible inline firewall
+            </span>
+          </div>
+          <div className="row">
+            <Link to="/docs" className="btn btn-sm">
+              Docs
+            </Link>
+            <Link to="/console" className="btn btn-sm btn-cyan">
               Open Console
             </Link>
           </div>
-        </div>
-      </header>
+        </header>
 
-      <main id="main" className="container">
-        {children}
-      </main>
-
-      <footer className="site-footer">
-        <div className="container footer-inner">
-          <div>
-            <strong style={{ color: "var(--ink)" }}>BurnBrake</strong> — MIT License
-          </div>
-          <div className="footer-links">
-            <Link to="/console">Console</Link>
-            <Link to="/audit">Audit</Link>
-            <Link to="/docs">Docs</Link>
-            <Link to="/about">About</Link>
-            <a href={GITHUB_URL} target="_blank" rel="noreferrer">
-              GitHub
-            </a>
-          </div>
-        </div>
-      </footer>
+        <main className="main-content">{children}</main>
+      </div>
     </div>
   );
 }

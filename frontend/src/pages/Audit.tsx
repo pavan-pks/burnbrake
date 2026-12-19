@@ -10,6 +10,8 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
+import MetricCard from "@/components/MetricCard";
+import SectionCard from "@/components/SectionCard";
 import {
   applyPolicyFixes,
   getAgents,
@@ -153,10 +155,10 @@ export default function Audit() {
   ];
 
   return (
-    <div className="page">
-      <header className="page-header">
+    <>
+      <header className="row-between">
         <div>
-          <h1>Orchestration and CFO audit</h1>
+          <h1>Multi-Agent Audit</h1>
           <p>
             Run the 3-node LangGraph workflow to quantify wasted spend and apply fixes in one click.
           </p>
@@ -181,7 +183,7 @@ export default function Audit() {
           </select>
           <button
             type="button"
-            className="btn btn-primary"
+            className="btn btn-cyan"
             disabled={!agentId || running}
             onClick={() => void onRun()}
           >
@@ -201,7 +203,6 @@ export default function Audit() {
         </div>
       )}
 
-      {/* 3-Node LangGraph Pipeline */}
       <ol className="pipeline" aria-label="LangGraph audit pipeline">
         {STAGES.map((st) => (
           <li
@@ -218,7 +219,15 @@ export default function Audit() {
               <span className="mono" style={{ fontSize: "0.8rem", fontWeight: 500 }}>
                 Node {st.num}
               </span>
-              <span className="tag">
+              <span
+                className={`pill ${
+                  st.status === "running"
+                    ? "pill-cyan"
+                    : st.status === "done"
+                      ? "pill-lime"
+                      : ""
+                }`}
+              >
                 {st.status === "running"
                   ? "Running"
                   : st.status === "done"
@@ -227,70 +236,54 @@ export default function Audit() {
               </span>
             </div>
             <h3 style={{ marginTop: 8 }}>{st.name}</h3>
-            <p style={{ marginTop: 6, fontSize: "0.875rem" }}>{st.desc}</p>
+            <p style={{ marginTop: 6, fontSize: "0.85rem" }}>{st.desc}</p>
           </li>
         ))}
       </ol>
 
-      {/* CFO Financial Summary */}
       <section className="grid-3">
-        <div className="stat">
-          <div className="stat-label">Loop and bloat waste</div>
-          <div className="stat-value numeric">{usd(loopWaste)}</div>
-        </div>
-        <div className="stat">
-          <div className="stat-label">Overprovisioned model spend</div>
-          <div className="stat-value numeric">{usd(overspend)}</div>
-        </div>
-        <div className="stat">
-          <div className="stat-label">Total recoverable</div>
-          <div className="stat-value numeric signal">{usd(recoverable)}</div>
-        </div>
+        <MetricCard label="Loop and bloat waste" value={usd(loopWaste)} accent="cyan" />
+        <MetricCard label="Overprovisioned model spend" value={usd(overspend)} accent="coral" />
+        <MetricCard label="Total recoverable" value={usd(recoverable)} accent="lime" />
       </section>
 
-      {/* Waste Chart + Actions */}
       <section className="grid-2">
-        <div className="panel">
-          <div className="panel-head">
-            <h3>Waste breakdown</h3>
-            <span className="muted" style={{ fontSize: "0.8rem" }}>
-              USD recoverable
-            </span>
-          </div>
+        <SectionCard title="Waste breakdown" subtitle="Recoverable USD by root cause">
           <div style={{ width: "100%", height: 220 }}>
             <ResponsiveContainer>
               <BarChart data={wasteChartData}>
-                <CartesianGrid stroke="var(--line)" strokeDasharray="3 3" />
-                <XAxis dataKey="category" tick={{ fontSize: 12, fill: "#5e5c56" }} />
-                <YAxis tick={{ fontSize: 12, fill: "#5e5c56" }} />
-                <Tooltip />
-                <Bar dataKey="usd" name="Recoverable ($)" fill="#c83e26" />
+                <CartesianGrid stroke="rgba(255,255,255,0.06)" strokeDasharray="3 3" />
+                <XAxis dataKey="category" tick={{ fontSize: 12, fill: "#7c8aa0" }} />
+                <YAxis tick={{ fontSize: 12, fill: "#7c8aa0" }} />
+                <Tooltip
+                  contentStyle={{
+                    backgroundColor: "#0e121a",
+                    border: "1px solid rgba(255,255,255,0.14)",
+                    borderRadius: "8px",
+                    color: "#f1f5f9",
+                  }}
+                />
+                <Bar dataKey="usd" name="Recoverable ($)" fill="#fb7185" radius={[4, 4, 0, 0]} animationDuration={650} />
               </BarChart>
             </ResponsiveContainer>
           </div>
-        </div>
+        </SectionCard>
 
-        <div className="panel stack">
-          <h3>Recommended actions</h3>
-          <p style={{ fontSize: "0.9rem" }}>
+        <SectionCard title="Recommended actions">
+          <p style={{ fontSize: "0.88rem" }}>
             Applying fixes enables the semantic loop circuit breaker and turns on complexity-based auto-downgrade for{" "}
             <strong style={{ color: "var(--ink)" }}>{agentId || "the selected agent"}</strong>.
           </p>
           <div className="row">
             <button
               type="button"
-              className="btn btn-signal"
+              className="btn btn-lime"
               disabled={!agentId || applied}
               onClick={() => void onApply()}
             >
               {applied ? "Fixes applied" : "Apply fixes"}
             </button>
-            <button
-              type="button"
-              className="btn"
-              disabled={!markdown}
-              onClick={onDownloadMd}
-            >
+            <button type="button" className="btn" disabled={!markdown} onClick={onDownloadMd}>
               Download Markdown
             </button>
             <button
@@ -302,22 +295,20 @@ export default function Audit() {
               Copy JSON
             </button>
           </div>
-        </div>
+        </SectionCard>
       </section>
 
-      {/* Rendered CFO Brief */}
-      <section className="panel stack">
-        <h2>CFO executive brief</h2>
+      <SectionCard title="CFO executive brief">
         {markdown ? (
           <div className="markdown">
             <ReactMarkdown remarkPlugins={[remarkGfm]}>{markdown}</ReactMarkdown>
           </div>
         ) : (
-          <p style={{ fontSize: "0.9rem" }}>
+          <p style={{ fontSize: "0.88rem" }}>
             Choose an agent and click Run Audit to generate a structured cost brief.
           </p>
         )}
-      </section>
-    </div>
+      </SectionCard>
+    </>
   );
 }

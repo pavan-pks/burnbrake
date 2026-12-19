@@ -1,28 +1,35 @@
-/* Hallmark · v2.0.0 · genre: modern-minimal · tone: technical-austere · theme: custom (warm paper, charcoal ink, vermilion signal) */
-/* critique: Restraint over decoration — no eyebrows, no tracked caps, no nested card soup, no decorative status dots. */
-
 :root {
-  --bg: #f6f4ef;
-  --surface: #ffffff;
-  --surface-subtle: #eeebe4;
-  --ink: #171715;
-  --ink-muted: #5e5c56;
-  --line: #dfdcd3;
-  --line-strong: #c8c4b8;
-  --signal: #c83e26;
-  --signal-hover: #ad331e;
-  --signal-soft: #f9ebe8;
-  --ok: #1f5c3a;
-  --ok-soft: #e9f2ed;
+  --bg: #080a0f;
+  --bg-elevated: #0e121a;
+  --surface: #121722;
+  --surface-hover: #171e2c;
+  --surface-code: #06080c;
 
-  --font-sans: "IBM Plex Sans", ui-sans-serif, system-ui, -apple-system, sans-serif;
-  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --ink: #f1f5f9;
+  --ink-secondary: #cbd5e1;
+  --ink-muted: #7c8aa0;
 
-  --radius: 6px;
-  --radius-sm: 4px;
-  --container: 1200px;
-  --gap: 24px;
-  --gap-sm: 12px;
+  --border: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.16);
+  --highlight-top: rgba(255, 255, 255, 0.05);
+
+  /* Cohesive Neon Accent System */
+  --neon-cyan: #22d3ee;
+  --neon-cyan-soft: rgba(34, 211, 238, 0.12);
+  --neon-lime: #a3e635;
+  --neon-lime-soft: rgba(163, 230, 53, 0.12);
+  --neon-coral: #fb7185;
+  --neon-coral-soft: rgba(251, 113, 133, 0.13);
+  --neon-amber: #fbbf24;
+
+  --font-display: "Space Grotesk", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+
+  --radius: 12px;
+  --radius-sm: 8px;
+  --sidebar-w: 248px;
+  --shadow-card: 0 1px 0 0 var(--highlight-top) inset, 0 12px 32px -16px rgba(0, 0, 0, 0.65);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -32,6 +39,5 @@
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
-    scroll-behavior: auto !important;
   }
 }

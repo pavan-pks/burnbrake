@@ -10,6 +10,8 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
+import MetricCard from "@/components/MetricCard";
+import SectionCard from "@/components/SectionCard";
 import {
   API_BASE_URL,
   PROXY_BASE_URL,
@@ -43,6 +45,14 @@ function usd(v: number, digits = 4): string {
   return `$${Number.isFinite(v) ? v.toFixed(digits) : "0.0000"}`;
 }
 
+const TOOLTIP_STYLE = {
+  backgroundColor: "#0e121a",
+  border: "1px solid rgba(255,255,255,0.14)",
+  borderRadius: "8px",
+  color: "#f1f5f9",
+  fontSize: "12px",
+};
+
 export default function Console() {
   const [online, setOnline] = useState<boolean | null>(null);
   const [guardrailsOn, setGuardrailsOn] = useState(true);
@@ -56,24 +66,24 @@ export default function Console() {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
-  // Step 1: Credential form
+  // Step 1: Credential
   const [credLabel, setCredLabel] = useState("Production key");
   const [provider, setProvider] = useState("openai");
   const [upstreamKey, setUpstreamKey] = useState("");
 
-  // Step 2: Agent policy form
+  // Step 2: Agent policy
   const [agentId, setAgentId] = useState("support-bot");
   const [budgetCap, setBudgetCap] = useState("10.00");
   const [rpmLimit, setRpmLimit] = useState("30");
   const [allowedPurpose, setAllowedPurpose] = useState("Customer support ticket triage");
   const [autoDowngrade, setAutoDowngrade] = useState(true);
 
-  // Step 3: Issued virtual key
+  // Step 3: Virtual key & snippets
   const [selectedCredId, setSelectedCredId] = useState<number | "">("");
   const [issuedSecret, setIssuedSecret] = useState<string | null>(null);
-  const [snippetTab, setSnippetTab] = useState<"curl" | "python">("python");
+  const [snippetTab, setSnippetTab] = useState<"python" | "curl">("python");
 
-  // Live proxy tester
+  // Proxy tester
   const [testModel, setTestModel] = useState("gpt-4o");
   const [testPrompt, setTestPrompt] = useState("Classify this customer support ticket urgency.");
   const [testResult, setTestResult] = useState<{
@@ -125,7 +135,7 @@ export default function Console() {
           setGuardrailsOn(evt.workbench_enabled);
         }
       } catch {
-        /* ignore malformed ping */
+        /* ignore keepalive */
       }
     };
     return () => es.close();
@@ -194,7 +204,7 @@ export default function Console() {
       setNotice(`Saved policy for ${cleanId}`);
       await refresh();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to save agent policy");
+      setError(err instanceof Error ? err.message : "Failed to save policy");
     } finally {
       setBusy(false);
     }
@@ -318,17 +328,17 @@ print(resp.choices[0].message.content)`;
   }));
 
   return (
-    <div className="page">
-      <header className="page-header">
+    <>
+      <header className="row-between">
         <div>
-          <h1>Console</h1>
+          <h1>Gateway Console</h1>
           <p>
-            Configure provider keys, agent guardrails, copy your working proxy URL, and monitor spend live.
+            Configure provider keys, set agent guardrails, copy your working proxy URL, and watch spend live.
           </p>
         </div>
         <div className="row">
-          <span className="mono muted" style={{ fontSize: "0.8125rem" }}>
-            Backend: {online === null ? "Checking" : online ? "Connected" : "Offline"}
+          <span className={`pill ${online ? "pill-lime" : "pill-coral"}`}>
+            {online === null ? "Checking API" : online ? "Gateway Online" : "API Offline"}
           </span>
           <button
             type="button"
@@ -336,7 +346,7 @@ print(resp.choices[0].message.content)`;
             aria-checked={guardrailsOn}
             disabled={busy}
             onClick={() => void onToggleGuardrails()}
-            className={`btn ${guardrailsOn ? "btn-primary" : "btn-signal"}`}
+            className={`btn ${guardrailsOn ? "btn-lime" : "btn-coral"}`}
           >
             {guardrailsOn ? "Guardrails: On" : "Guardrails: Off"}
           </button>
@@ -354,9 +364,45 @@ print(resp.choices[0].message.content)`;
         </div>
       )}
 
-      {/* Guided 3-Step Proxy Setup */}
+      {/* Telemetry Metrics */}
+      <section className="grid-4" aria-label="Live spend telemetry">
+        <MetricCard
+          label="Actual Billed"
+          value={usd(summary?.total_spend_usd ?? 0)}
+          sub={`Unprotected: ${usd(summary?.total_unprotected_usd ?? 0)}`}
+          accent="cyan"
+        />
+        <MetricCard
+          label="Net Saved"
+          value={usd(summary?.total_saved_usd ?? 0)}
+          sub={`${(summary?.savings_rate_pct ?? 0).toFixed(1)}% reduction`}
+          accent="lime"
+        />
+        <MetricCard
+          label="Projected 24h"
+          value={fleet ? usd(fleet.projected_24h_usd, 2) : "$0.00"}
+          sub={
+            fleet && fleet.burn_rate_per_hour > 0
+              ? `${usd(fleet.burn_rate_per_hour, 3)} / hr burn`
+              : "Idle velocity"
+          }
+          accent="cyan"
+        />
+        <MetricCard
+          label="Cap Runway"
+          value={
+            fleet && fleet.hours_to_cap_exhaustion !== null
+              ? `${fleet.hours_to_cap_exhaustion.toFixed(1)}h`
+              : "No active cap"
+          }
+          sub={`${agents.length} registered agents`}
+          accent="coral"
+        />
+      </section>
+
+      {/* 3-Step Proxy Setup */}
       <section className="grid-3" aria-label="Proxy setup workflow">
-        <form onSubmit={(e) => void onSaveCredential(e)} className="panel stack">
+        <form onSubmit={(e) => void onSaveCredential(e)} className="card stack">
           <h3>1. Connect provider key</h3>
           <div className="field">
             <label htmlFor="cred-label">Label</label>
@@ -392,12 +438,12 @@ print(resp.choices[0].message.content)`;
               onChange={(e) => setUpstreamKey(e.target.value)}
             />
           </div>
-          <button type="submit" className="btn btn-primary" disabled={busy || !upstreamKey.trim()}>
+          <button type="submit" className="btn btn-cyan" disabled={busy || !upstreamKey.trim()}>
             Encrypt and store key
           </button>
         </form>
 
-        <form onSubmit={(e) => void onSavePolicy(e)} className="panel stack">
+        <form onSubmit={(e) => void onSavePolicy(e)} className="card stack">
           <h3>2. Register agent and limits</h3>
           <div className="field">
             <label htmlFor="agent-id">Agent ID</label>
@@ -408,7 +454,7 @@ print(resp.choices[0].message.content)`;
               onChange={(e) => setAgentId(e.target.value)}
             />
           </div>
-          <div className="grid-2" style={{ gap: "10px" }}>
+          <div className="grid-2" style={{ gap: 10 }}>
             <div className="field">
               <label htmlFor="budget-cap">Budget cap ($)</label>
               <input
@@ -438,12 +484,11 @@ print(resp.choices[0].message.content)`;
             <input
               id="allowed-purpose"
               className="input"
-              placeholder="What this agent may do"
               value={allowedPurpose}
               onChange={(e) => setAllowedPurpose(e.target.value)}
             />
           </div>
-          <label className="row" style={{ fontSize: "0.875rem", cursor: "pointer" }}>
+          <label className="row" style={{ fontSize: "0.84rem", cursor: "pointer" }}>
             <input
               type="checkbox"
               checked={autoDowngrade}
@@ -451,12 +496,12 @@ print(resp.choices[0].message.content)`;
             />
             Auto-downgrade simple prompts
           </label>
-          <button type="submit" className="btn btn-primary" disabled={busy || !agentId.trim()}>
+          <button type="submit" className="btn btn-cyan" disabled={busy || !agentId.trim()}>
             Save monitoring policy
           </button>
         </form>
 
-        <div className="panel stack">
+        <div className="card stack">
           <h3>3. Get proxy URL and key</h3>
           <div className="field">
             <label htmlFor="proxy-url">Proxy base URL</label>
@@ -492,18 +537,18 @@ print(resp.choices[0].message.content)`;
           </div>
           <button
             type="button"
-            className="btn btn-signal"
+            className="btn btn-lime"
             disabled={busy || credentials.length === 0 || !agentId.trim()}
             onClick={() => void onIssueKey()}
           >
             Issue virtual key
           </button>
           {issuedSecret && (
-            <div className="stack" style={{ gap: "6px" }}>
-              <span style={{ fontSize: "0.8rem", color: "var(--signal)", fontWeight: 500 }}>
+            <div className="stack" style={{ gap: 6 }}>
+              <span style={{ fontSize: "0.78rem", color: "var(--neon-lime)" }}>
                 Copy once — shown only now:
               </span>
-              <div className="code-block" style={{ padding: "10px", fontSize: "0.75rem" }}>
+              <div className="code-block" style={{ padding: 10, fontSize: "0.74rem" }}>
                 {issuedSecret}
               </div>
               <button
@@ -518,21 +563,21 @@ print(resp.choices[0].message.content)`;
         </div>
       </section>
 
-      {/* Drop-in code snippet */}
-      <section className="panel stack">
-        <div className="row-between">
-          <h2>Connect your app</h2>
+      {/* Connect Snippet */}
+      <SectionCard
+        title="Ready-to-run client snippet"
+        right={
           <div className="row">
             <button
               type="button"
-              className={`btn btn-sm${snippetTab === "python" ? " btn-primary" : ""}`}
+              className={`btn btn-sm${snippetTab === "python" ? " btn-cyan" : ""}`}
               onClick={() => setSnippetTab("python")}
             >
               Python
             </button>
             <button
               type="button"
-              className={`btn btn-sm${snippetTab === "curl" ? " btn-primary" : ""}`}
+              className={`btn btn-sm${snippetTab === "curl" ? " btn-cyan" : ""}`}
               onClick={() => setSnippetTab("curl")}
             >
               cURL
@@ -544,110 +589,85 @@ print(resp.choices[0].message.content)`;
                 void copyText(snippetTab === "python" ? pythonSnippet : curlSnippet, "snippet")
               }
             >
-              Copy snippet
+              Copy
             </button>
           </div>
-        </div>
+        }
+      >
         <pre className="code-block">{snippetTab === "python" ? pythonSnippet : curlSnippet}</pre>
-      </section>
+      </SectionCard>
 
-      {/* Live Spend & Runway */}
-      <section className="grid-4" aria-label="Live spend summary">
-        <div className="stat">
-          <div className="stat-label">Actual billed</div>
-          <div className="stat-value numeric">{usd(summary?.total_spend_usd ?? 0)}</div>
-        </div>
-        <div className="stat">
-          <div className="stat-label">Net saved</div>
-          <div className="stat-value numeric signal">
-            {usd(summary?.total_saved_usd ?? 0)} ({(summary?.savings_rate_pct ?? 0).toFixed(1)}%)
-          </div>
-        </div>
-        <div className="stat">
-          <div className="stat-label">Projected 24h</div>
-          <div className="stat-value numeric">
-            {fleet ? usd(fleet.projected_24h_usd, 2) : "$0.00"}
-          </div>
-        </div>
-        <div className="stat">
-          <div className="stat-label">Hours to cap</div>
-          <div className="stat-value numeric">
-            {fleet && fleet.hours_to_cap_exhaustion !== null
-              ? `${fleet.hours_to_cap_exhaustion.toFixed(1)}h`
-              : "None"}
-          </div>
-        </div>
-      </section>
-
-      {/* Charts */}
+      {/* Animated Charts */}
       <section className="grid-2">
-        <div className="panel">
-          <div className="panel-head">
-            <h3>Unprotected vs actual spend</h3>
-            <span className="muted" style={{ fontSize: "0.8rem" }}>
-              Cumulative USD
-            </span>
-          </div>
+        <SectionCard title="Counterfactual spend" subtitle="Unprotected baseline vs actual billed">
           {seriesData.length === 0 ? (
-            <p style={{ fontSize: "0.875rem" }}>No call telemetry yet.</p>
+            <p style={{ fontSize: "0.85rem" }}>No call telemetry yet.</p>
           ) : (
             <div style={{ width: "100%", height: 240 }}>
               <ResponsiveContainer>
                 <AreaChart data={seriesData}>
-                  <CartesianGrid stroke="var(--line)" strokeDasharray="3 3" />
-                  <XAxis dataKey="name" tick={{ fontSize: 11, fill: "#5e5c56" }} />
-                  <YAxis tick={{ fontSize: 11, fill: "#5e5c56" }} />
-                  <Tooltip />
+                  <defs>
+                    <linearGradient id="gradUnprotected" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="5%" stopColor="#fb7185" stopOpacity={0.38} />
+                      <stop offset="95%" stopColor="#fb7185" stopOpacity={0} />
+                    </linearGradient>
+                    <linearGradient id="gradActual" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="5%" stopColor="#a3e635" stopOpacity={0.4} />
+                      <stop offset="95%" stopColor="#a3e635" stopOpacity={0} />
+                    </linearGradient>
+                  </defs>
+                  <CartesianGrid stroke="rgba(255,255,255,0.06)" strokeDasharray="3 3" />
+                  <XAxis dataKey="name" tick={{ fontSize: 11, fill: "#7c8aa0" }} />
+                  <YAxis tick={{ fontSize: 11, fill: "#7c8aa0" }} />
+                  <Tooltip contentStyle={TOOLTIP_STYLE} />
                   <Area
                     type="monotone"
                     dataKey="unprotected"
-                    name="Unprotected"
-                    stroke="#c83e26"
-                    fill="#f9ebe8"
+                    name="Unprotected ($)"
+                    stroke="#fb7185"
+                    strokeWidth={2}
+                    fill="url(#gradUnprotected)"
+                    animationDuration={650}
                   />
                   <Area
                     type="monotone"
                     dataKey="actual"
-                    name="Actual billed"
-                    stroke="#171715"
-                    fill="#eeebe4"
+                    name="Actual billed ($)"
+                    stroke="#a3e635"
+                    strokeWidth={2}
+                    fill="url(#gradActual)"
+                    animationDuration={650}
                   />
                 </AreaChart>
               </ResponsiveContainer>
             </div>
           )}
-        </div>
+        </SectionCard>
 
-        <div className="panel">
-          <div className="panel-head">
-            <h3>Agent spend vs budget cap</h3>
-            <span className="muted" style={{ fontSize: "0.8rem" }}>
-              USD per agent
-            </span>
-          </div>
+        <SectionCard title="Agent spend vs cap" subtitle="Budget utilization across registered agents">
           {budgetData.length === 0 ? (
-            <p style={{ fontSize: "0.875rem" }}>No agents registered yet.</p>
+            <p style={{ fontSize: "0.85rem" }}>No agents registered yet.</p>
           ) : (
             <div style={{ width: "100%", height: 240 }}>
               <ResponsiveContainer>
                 <BarChart data={budgetData}>
-                  <CartesianGrid stroke="var(--line)" strokeDasharray="3 3" />
-                  <XAxis dataKey="agent" tick={{ fontSize: 11, fill: "#5e5c56" }} />
-                  <YAxis tick={{ fontSize: 11, fill: "#5e5c56" }} />
-                  <Tooltip />
-                  <Bar dataKey="spend" name="Spend ($)" fill="#171715" />
-                  <Bar dataKey="cap" name="Cap ($)" fill="#c8c4b8" />
+                  <CartesianGrid stroke="rgba(255,255,255,0.06)" strokeDasharray="3 3" />
+                  <XAxis dataKey="agent" tick={{ fontSize: 11, fill: "#7c8aa0" }} />
+                  <YAxis tick={{ fontSize: 11, fill: "#7c8aa0" }} />
+                  <Tooltip contentStyle={TOOLTIP_STYLE} />
+                  <Bar dataKey="spend" name="Spend ($)" fill="#22d3ee" radius={[4, 4, 0, 0]} animationDuration={650} />
+                  <Bar dataKey="cap" name="Cap ($)" fill="#334155" radius={[4, 4, 0, 0]} animationDuration={650} />
                 </BarChart>
               </ResponsiveContainer>
             </div>
           )}
-        </div>
+        </SectionCard>
       </section>
 
       {/* Live Proxy Tester */}
-      <section className="panel stack">
-        <div className="row-between">
-          <h2>Test your proxy live</h2>
+      <SectionCard
+        title="Live proxy tester"
+        right={
           <div className="row">
             <button
               type="button"
@@ -664,7 +684,8 @@ print(resp.choices[0].message.content)`;
               Off-scope (403)
             </button>
           </div>
-        </div>
+        }
+      >
         <form onSubmit={(e) => void onRunProxyTest(e)} className="stack">
           <div className="grid-2">
             <div className="field">
@@ -687,13 +708,13 @@ print(resp.choices[0].message.content)`;
             </div>
           </div>
           <div className="row">
-            <button type="submit" className="btn btn-primary" disabled={busy}>
+            <button type="submit" className="btn btn-cyan" disabled={busy}>
               Send request
             </button>
             {testResult && (
               <span
-                className={`tag ${
-                  testResult.status >= 400 ? "tag-signal" : "tag-ok"
+                className={`pill ${
+                  testResult.status >= 400 ? "pill-coral" : "pill-lime"
                 } numeric mono`}
               >
                 HTTP {testResult.status} ({testResult.elapsedMs} ms)
@@ -706,12 +727,11 @@ print(resp.choices[0].message.content)`;
             {JSON.stringify(testResult.body, null, 2)}
           </pre>
         )}
-      </section>
+      </SectionCard>
 
-      {/* Active Virtual Keys */}
+      {/* Virtual Keys & Registered Agents */}
       {keys.length > 0 && (
-        <section className="stack">
-          <h2>Virtual keys</h2>
+        <SectionCard title="Issued virtual keys">
           <div className="table-wrap">
             <table>
               <thead>
@@ -730,7 +750,7 @@ print(resp.choices[0].message.content)`;
                     <td className="mono">{k.agent_id}</td>
                     <td>{k.provider || "—"}</td>
                     <td>
-                      <span className={`tag ${k.revoked ? "tag-signal" : "tag-ok"}`}>
+                      <span className={`pill ${k.revoked ? "pill-coral" : "pill-lime"}`}>
                         {k.revoked ? "Revoked" : "Active"}
                       </span>
                     </td>
@@ -738,7 +758,7 @@ print(resp.choices[0].message.content)`;
                       {!k.revoked && (
                         <button
                           type="button"
-                          className="btn btn-sm"
+                          className="btn btn-sm btn-coral"
                           disabled={busy}
                           onClick={() => void onRevokeKey(k.id)}
                         >
@@ -751,12 +771,47 @@ print(resp.choices[0].message.content)`;
               </tbody>
             </table>
           </div>
-        </section>
+        </SectionCard>
       )}
 
-      {/* Agent Policies */}
-      <section className="stack">
-        <h2>Registered agents</h2>
+      <SectionCard
+        title="Registered agents"
+        right={
+          <div className="row">
+            <button
+              type="button"
+              className="btn btn-sm"
+              disabled={busy}
+              onClick={() => {
+                setBusy(true);
+                void triggerDemoBatch("Instant")
+                  .then(refresh)
+                  .catch((e: Error) => setError(e.message))
+                  .finally(() => setBusy(false));
+              }}
+            >
+              Simulate 1 batch
+            </button>
+            <button
+              type="button"
+              className="btn btn-sm btn-coral"
+              disabled={busy}
+              onClick={() => {
+                setBusy(true);
+                void resetDemo()
+                  .then(() => {
+                    setNotice("Cleared demo agent data");
+                    return refresh();
+                  })
+                  .catch((e: Error) => setError(e.message))
+                  .finally(() => setBusy(false));
+              }}
+            >
+              Clear demo data
+            </button>
+          </div>
+        }
+      >
         <div className="table-wrap">
           <table>
             <thead>
@@ -773,7 +828,7 @@ print(resp.choices[0].message.content)`;
               {agents.length === 0 ? (
                 <tr>
                   <td colSpan={6} className="muted">
-                    No agents registered yet. Save a policy in step 2 above.
+                    No agents registered yet.
                   </td>
                 </tr>
               ) : (
@@ -789,8 +844,8 @@ print(resp.choices[0].message.content)`;
                     </td>
                     <td>
                       <span
-                        className={`tag ${
-                          a.is_paused || a.circuit_tripped ? "tag-signal" : "tag-ok"
+                        className={`pill ${
+                          a.is_paused || a.circuit_tripped ? "pill-coral" : "pill-lime"
                         }`}
                       >
                         {a.is_paused
@@ -826,21 +881,20 @@ print(resp.choices[0].message.content)`;
             </tbody>
           </table>
         </div>
-      </section>
+      </SectionCard>
 
-      {/* Live SSE Log + Call Log */}
+      {/* Live SSE Stream & Recent Calls */}
       <section className="grid-2">
-        <div className="panel stack">
-          <h3>Live firewall stream</h3>
+        <SectionCard title="Live firewall stream" subtitle="Real-time SSE events on /api/stream">
           <div className="log-feed" role="log" aria-live="polite">
             {streamLogs.length === 0 ? (
-              <span className="muted">Waiting for events on /api/stream</span>
+              <span className="muted">Waiting for events...</span>
             ) : (
               streamLogs.map((evt, idx) => (
                 <div
                   key={`${evt.timestamp}-${idx}`}
                   style={{
-                    color: evt.type === "blocked" ? "var(--signal)" : "var(--ink)",
+                    color: evt.type === "blocked" ? "var(--neon-coral)" : "var(--neon-lime)",
                   }}
                 >
                   {evt.log_line || `${evt.type}: ${evt.agent_id ?? ""} ${evt.reason ?? ""}`}
@@ -848,106 +902,62 @@ print(resp.choices[0].message.content)`;
               ))
             )}
           </div>
-        </div>
+        </SectionCard>
 
-        <div className="panel stack">
-          <div className="row-between">
-            <h3>Offline simulator</h3>
-            <div className="row">
-              <button
-                type="button"
-                className="btn btn-sm"
-                disabled={busy}
-                onClick={() => {
-                  setBusy(true);
-                  void triggerDemoBatch("Instant")
-                    .then(refresh)
-                    .catch((e: Error) => setError(e.message))
-                    .finally(() => setBusy(false));
-                }}
-              >
-                Run 1 batch
-              </button>
-              <button
-                type="button"
-                className="btn btn-sm"
-                disabled={busy}
-                onClick={() => {
-                  setBusy(true);
-                  void resetDemo()
-                    .then(refresh)
-                    .catch((e: Error) => setError(e.message))
-                    .finally(() => setBusy(false));
-                }}
-              >
-                Reset demo
-              </button>
-            </div>
-          </div>
-          <p style={{ fontSize: "0.875rem" }}>
-            Generates synthetic agent traffic so you can inspect blocking, downgrades, and savings curves without real API keys.
-          </p>
-        </div>
-      </section>
-
-      <section className="stack">
-        <h2>Recent calls</h2>
-        <div className="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>Agent</th>
-                <th>Model</th>
-                <th>Prompt</th>
-                <th>Outcome</th>
-                <th>Cost</th>
-              </tr>
-            </thead>
-            <tbody>
-              {calls.length === 0 ? (
+        <SectionCard title="Recent intercepted calls">
+          <div className="table-wrap">
+            <table>
+              <thead>
                 <tr>
-                  <td colSpan={5} className="muted">
-                    No calls logged yet.
-                  </td>
+                  <th>Agent</th>
+                  <th>Model</th>
+                  <th>Outcome</th>
+                  <th>Cost</th>
                 </tr>
-              ) : (
-                calls.slice(0, 20).map((c) => {
-                  const is403 = c.is_blocked && c.block_reason?.includes("OFF_SCOPE");
-                  return (
-                    <tr key={c.id}>
-                      <td className="mono">{c.agent_id}</td>
-                      <td className="mono">{c.served_model || c.model}</td>
-                      <td className="truncate" title={c.prompt}>
-                        {c.prompt}
-                      </td>
-                      <td>
-                        {c.is_blocked ? (
-                          <span className="tag tag-signal" title={c.block_reason}>
-                            {is403 ? "Blocked (403)" : "Blocked (429)"}
-                          </span>
-                        ) : (
-                          <span className="numeric mono muted">
-                            {c.tokens_in} / {c.tokens_out}
-                          </span>
-                        )}
-                      </td>
-                      <td className="numeric mono">
-                        {c.is_blocked ? (
-                          <span style={{ color: "var(--signal)" }}>
-                            Saved {usd(c.saved_usd)}
-                          </span>
-                        ) : (
-                          usd(c.cost_usd)
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
-        </div>
+              </thead>
+              <tbody>
+                {calls.length === 0 ? (
+                  <tr>
+                    <td colSpan={4} className="muted">
+                      No calls logged yet.
+                    </td>
+                  </tr>
+                ) : (
+                  calls.slice(0, 12).map((c) => {
+                    const is403 = c.is_blocked && c.block_reason?.includes("OFF_SCOPE");
+                    return (
+                      <tr key={c.id}>
+                        <td className="mono">{c.agent_id}</td>
+                        <td className="mono">{c.served_model || c.model}</td>
+                        <td>
+                          {c.is_blocked ? (
+                            <span className="pill pill-coral" title={c.block_reason}>
+                              {is403 ? "Blocked (403)" : "Blocked (429)"}
+                            </span>
+                          ) : (
+                            <span className="numeric mono muted">
+                              {c.tokens_in}/{c.tokens_out}
+                            </span>
+                          )}
+                        </td>
+                        <td className="numeric mono">
+                          {c.is_blocked ? (
+                            <span style={{ color: "var(--neon-lime)" }}>
+                              Saved {usd(c.saved_usd)}
+                            </span>
+                          ) : (
+                            usd(c.cost_usd)
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+        </SectionCard>
       </section>
-    </div>
+    </>
   );
 }
