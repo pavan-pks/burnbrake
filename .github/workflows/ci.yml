@@ -49,7 +49,7 @@ jobs:
       - name: Run real-Postgres + pgvector integration tests
         env:
           TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/burnbrake_test
-          BURNBRAKE_VAULT_KEY: ci-test-vault-secret-key
+          BURNBRAKE_ENCRYPTION_KEY: ci-test-encryption-secret-key
         run: python -m pytest tests/test_postgres_integration.py -v
 
   frontend:

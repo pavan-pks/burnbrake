@@ -47,23 +47,19 @@ def test_postgres_policy_and_virtual_key_lifecycle(pg_db):
     assert policy["allowed_purpose"] == "SQL analytics and read-only reporting"
 
     # Encrypt and store an upstream credential, then issue + resolve + revoke a virtual key
-    encrypted = vault.encrypt_secret("sk-test-upstream-secret-9999")
-    cred = pg_db.create_credential(
+    cred = vault.create_credential(
         label="CI OpenAI",
         provider="openai",
-        encrypted_key=encrypted,
-        key_hint=vault.mask_secret("sk-test-upstream-secret-9999"),
+        api_key="sk-test-upstream-secret-9999",
     )
     assert cred["id"] > 0
 
-    raw_vkey, key_hash, key_prefix = vault.generate_virtual_key()
-    vkey = pg_db.create_virtual_key(
-        key_hash=key_hash,
-        key_prefix=key_prefix,
+    vkey = vault.issue_virtual_key(
         agent_id=agent_id,
         credential_id=cred["id"],
         label="CI virtual key",
     )
+    raw_vkey = vkey["key"]
     assert vkey["agent_id"] == agent_id
     assert vkey["revoked"] is False
 
@@ -94,16 +90,15 @@ def test_postgres_pgvector_similarity_and_projections(pg_db):
         allowed_purpose="Customer support triage",
     )
 
-    emb = [0.5] + [0.0] * 63
+    emb = [0.5] + [0.0] * 767
     for idx in range(3):
         pg_db.insert_call(
             {
                 "agent_id": agent_id,
                 "model": "gpt-4o",
                 "prompt": f"Repeated support triage query #{idx}",
-                "prompt_tokens": 120,
-                "completion_tokens": 40,
-                "total_tokens": 160,
+                "tokens_in": 120,
+                "tokens_out": 40,
                 "cost_usd": 0.02,
                 "unprotected_cost_usd": 0.04,
                 "latency_ms": 110.0,
