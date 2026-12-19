@@ -1,35 +1,34 @@
+/* Swiss-Claude Design System: warm alabaster canvas, espresso ink, terracotta signal */
+
 :root {
-  --bg: #080a0f;
-  --bg-elevated: #0e121a;
-  --surface: #121722;
-  --surface-hover: #171e2c;
-  --surface-code: #06080c;
+  --bg: #faf9f5;
+  --bg-elevated: #f3f1ea;
+  --surface: #ffffff;
+  --surface-hover: #f7f5ef;
+  --surface-code: #141413;
 
-  --ink: #f1f5f9;
-  --ink-secondary: #cbd5e1;
-  --ink-muted: #7c8aa0;
+  --ink: #141413;
+  --ink-secondary: #3d3c38;
+  --ink-muted: #6b6962;
 
-  --border: rgba(255, 255, 255, 0.08);
-  --border-strong: rgba(255, 255, 255, 0.16);
-  --highlight-top: rgba(255, 255, 255, 0.05);
+  --border: #e5e2d9;
+  --border-strong: #cbc6b8;
 
-  /* Cohesive Neon Accent System */
-  --neon-cyan: #22d3ee;
-  --neon-cyan-soft: rgba(34, 211, 238, 0.12);
-  --neon-lime: #a3e635;
-  --neon-lime-soft: rgba(163, 230, 53, 0.12);
-  --neon-coral: #fb7185;
-  --neon-coral-soft: rgba(251, 113, 133, 0.13);
-  --neon-amber: #fbbf24;
+  /* Semantic & Brand Accents */
+  --neon-cyan: #d97757;
+  --neon-cyan-soft: #fbeee9;
+  --neon-lime: #2e6f40;
+  --neon-lime-soft: #ebf4ee;
+  --neon-coral: #b91c1c;
+  --neon-coral-soft: #fef2f2;
 
-  --font-display: "Space Grotesk", ui-sans-serif, system-ui, sans-serif;
-  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+  --font-display: "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
 
-  --radius: 12px;
-  --radius-sm: 8px;
-  --sidebar-w: 248px;
-  --shadow-card: 0 1px 0 0 var(--highlight-top) inset, 0 12px 32px -16px rgba(0, 0, 0, 0.65);
+  --radius: 8px;
+  --radius-sm: 6px;
+  --sidebar-w: 240px;
 }
 
 @media (prefers-reduced-motion: reduce) {

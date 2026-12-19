@@ -188,8 +188,8 @@ textarea {
   position: sticky;
   top: 0;
   z-index: 30;
-  background: rgba(8, 10, 15, 0.78);
-  backdrop-filter: blur(12px);
+  background: rgba(250, 249, 245, 0.9);
+  backdrop-filter: blur(8px);
   border-bottom: 1px solid var(--border);
   padding: 12px 28px;
   display: flex;
@@ -366,24 +366,24 @@ textarea {
 .btn-cyan:hover:not(:disabled) {
   background: var(--neon-cyan);
   border-color: var(--neon-cyan);
-  color: #061018;
+  color: #ffffff;
 }
 
 .btn-coral {
   background: var(--neon-coral-soft);
-  border-color: rgba(251, 113, 133, 0.45);
+  border-color: #f5c2c2;
   color: var(--neon-coral);
 }
 
 .btn-coral:hover:not(:disabled) {
-  background: rgba(251, 113, 133, 0.22);
+  background: #fde4e4;
 }
 
 .btn-lime {
   background: var(--neon-lime);
   border-color: var(--neon-lime);
-  color: #0a1204;
-  font-weight: 600;
+  color: #ffffff;
+  font-weight: 500;
 }
 
 .btn-sm {
@@ -437,26 +437,26 @@ textarea {
 
 .pill-cyan {
   background: var(--neon-cyan-soft);
-  border-color: rgba(34, 211, 238, 0.3);
-  color: var(--neon-cyan);
+  border-color: #f2cabd;
+  color: #a44d31;
 }
 
 .pill-lime {
   background: var(--neon-lime-soft);
-  border-color: rgba(163, 230, 53, 0.3);
+  border-color: #bfe0c8;
   color: var(--neon-lime);
 }
 
 .pill-coral {
   background: var(--neon-coral-soft);
-  border-color: rgba(251, 113, 133, 0.35);
+  border-color: #f5c2c2;
   color: var(--neon-coral);
 }
 
 .alert-error {
   padding: 10px 14px;
   border-radius: var(--radius-sm);
-  border: 1px solid rgba(251, 113, 133, 0.45);
+  border: 1px solid #f5c2c2;
   background: var(--neon-coral-soft);
   color: var(--neon-coral);
   font-size: 0.85rem;
@@ -465,7 +465,7 @@ textarea {
 .alert-ok {
   padding: 10px 14px;
   border-radius: var(--radius-sm);
-  border: 1px solid rgba(163, 230, 53, 0.4);
+  border: 1px solid #bfe0c8;
   background: var(--neon-lime-soft);
   color: var(--neon-lime);
   font-size: 0.85rem;
@@ -529,7 +529,7 @@ tbody tr:last-child td {
   overflow-y: auto;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  background: var(--surface-code);
+  background: var(--bg);
   padding: 12px 14px;
   font-family: var(--font-mono);
   font-size: 0.78rem;
