@@ -5,16 +5,11 @@ import { IconMoon, IconSun } from "@/components/icons";
 import { checkHealth } from "@/lib/api";
 import { toggleWorkbenchMode, useLiveTelemetry } from "@/lib/liveStore";
 
-const NAV_GROUPS = [
-  {
-    title: "Control center",
-    items: [
-      { href: "/", label: "Live monitor" },
-      { href: "/agents", label: "Agents & keys" },
-      { href: "/routing", label: "Proxy sandbox" },
-      { href: "/audit", label: "Cost autopsy" },
-    ],
-  },
+const NAV_ITEMS = [
+  { href: "/", label: "Monitor" },
+  { href: "/agents", label: "Agents & Keys" },
+  { href: "/routing", label: "Sandbox" },
+  { href: "/audit", label: "Autopsy" },
 ] as const;
 
 const STORAGE_KEY = "burnbrake-theme";
@@ -25,17 +20,12 @@ export default function AppShell({ children }: { children: ReactNode }) {
   const { pathname } = useLocation();
   const [connection, setConnection] = useState<Connection>("checking");
   const [theme, setTheme] = useState<Theme>("light");
-  const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const { workbenchEnabled, workbenchBusy, streamConnected, continuousRunning } =
     useLiveTelemetry();
 
   useEffect(() => {
     setTheme(document.documentElement.classList.contains("dark") ? "dark" : "light");
   }, []);
-
-  useEffect(() => {
-    setMobileNavOpen(false);
-  }, [pathname]);
 
   const toggleTheme = useCallback(() => {
     setTheme((current) => {
@@ -80,166 +70,105 @@ export default function AppShell({ children }: { children: ReactNode }) {
     };
   }, []);
 
-  const online = connection === "online";
-
-  const sidebarContent = (
-    <nav aria-label="Primary" className="flex h-full flex-col justify-between p-4">
-      <div className="space-y-6">
-        <div className="px-2 pt-1">
-          <Link
-            to="/"
-            className="inline-flex items-center gap-2.5 text-[18px] font-semibold leading-[24px] tracking-[-0.02em] text-ink"
-          >
-            <BurnBrakeLogo size={22} />
-            <span>BurnBrake</span>
-          </Link>
-          <p className="mt-1.5 text-[12px] text-muted">
-            AI spend circuit breaker
-          </p>
-        </div>
-
-        <div className="space-y-6">
-          {NAV_GROUPS.map((group) => (
-            <div key={group.title} className="space-y-1">
-              <p className="px-2 pb-1 text-[12px] font-medium text-muted">
-                {group.title}
-              </p>
-              <ul className="space-y-0.5">
-                {group.items.map((item) => {
-                  const active =
-                    item.href === "/"
-                      ? pathname === "/"
-                      : pathname.startsWith(item.href);
-                  return (
-                    <li key={item.href}>
-                      <Link
-                        to={item.href}
-                        aria-current={active ? "page" : undefined}
-                        className={`flex h-9 items-center rounded-lg px-3 text-[14px] leading-[20px] transition-colors ${
-                          active
-                            ? "bg-surface font-medium text-ink shadow-sm ring-1 ring-hairline"
-                            : "text-muted hover:bg-surface/60 hover:text-ink"
-                        }`}
-                      >
-                        {item.label}
-                      </Link>
-                    </li>
-                  );
-                })}
-              </ul>
-            </div>
-          ))}
-        </div>
-      </div>
-
-      <div className="space-y-2 rounded-card border border-hairline bg-surface p-3 font-mono text-[12px]">
-        <div className="flex items-center justify-between">
-          <span className="text-muted">Proxy</span>
-          <span className="text-ink">{online ? "Online" : "Connecting"}</span>
-        </div>
-        <div className="flex items-center justify-between">
-          <span className="text-muted">Stream</span>
-          <span className="text-ink">{streamConnected ? "Live SSE" : "Polling"}</span>
-        </div>
-        <div className="flex items-center justify-between">
-          <span className="text-muted">Simulator</span>
-          <span className={continuousRunning ? "text-signal" : "text-muted"}>
-            {continuousRunning ? "Streaming" : "Idle"}
-          </span>
-        </div>
-      </div>
-    </nav>
-  );
-
   return (
     <div className="min-h-screen bg-paper text-ink">
       <a
         href="#main-content"
-        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-lg focus:bg-ink focus:px-4 focus:py-2 focus:text-[14px] focus:font-medium focus:text-surface"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-lg focus:bg-ink focus:px-3 focus:py-2 focus:text-[13px] focus:text-surface"
       >
         Skip to main content
       </a>
 
-      <div className="mx-auto flex max-w-page">
-        {/* Desktop persistent sidebar */}
-        <aside className="sticky top-0 hidden h-screen w-60 shrink-0 border-r border-hairline bg-paper lg:block">
-          {sidebarContent}
-        </aside>
+      <header className="sticky top-0 z-30 border-b border-hairline bg-surface/90 backdrop-blur">
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-4 py-3 sm:px-6">
+          <div className="flex items-center gap-6">
+            <Link to="/" className="flex items-center gap-2.5 text-ink">
+              <BurnBrakeLogo size={24} />
+              <span className="text-[16px] font-semibold tracking-tight">
+                BurnBrake
+              </span>
+            </Link>
 
-        {/* Mobile slide-over sidebar */}
-        {mobileNavOpen && (
-          <div className="fixed inset-0 z-40 flex lg:hidden">
-            <div
-              className="fixed inset-0 bg-ink/30"
-              onClick={() => setMobileNavOpen(false)}
-              aria-hidden
-            />
-            <aside className="relative z-50 h-full w-64 border-r border-hairline bg-paper">
-              {sidebarContent}
-            </aside>
+            <nav aria-label="Primary" className="flex items-center gap-1">
+              {NAV_ITEMS.map((item) => {
+                const active = pathname === item.href;
+                return (
+                  <Link
+                    key={item.href}
+                    to={item.href}
+                    aria-current={active ? "page" : undefined}
+                    className={`rounded-lg px-3 py-1.5 text-[13px] font-medium transition-colors ${
+                      active
+                        ? "bg-ink text-surface"
+                        : "text-muted hover:bg-paper hover:text-ink"
+                    }`}
+                  >
+                    {item.label}
+                  </Link>
+                );
+              })}
+            </nav>
           </div>
-        )}
 
-        <div className="flex min-w-0 flex-1 flex-col">
-          {/* Functional-layer Liquid Glass bar */}
-          <header className="bb-glass-bar sticky top-0 z-30 border-b border-hairline">
-            <div className="flex h-16 items-center justify-between gap-4 px-4 sm:px-8">
-              <div className="flex items-center gap-3">
-                <button
-                  type="button"
-                  onClick={() => setMobileNavOpen((v) => !v)}
-                  aria-label="Toggle navigation menu"
-                  aria-expanded={mobileNavOpen}
-                  className="min-h-[36px] rounded-lg border border-hairline bg-surface px-3 py-1.5 text-[14px] font-medium text-ink lg:hidden"
-                >
-                  Menu
-                </button>
-                <span className="font-mono text-[13px] text-muted">
-                  /proxy/v1/chat/completions
-                </span>
-              </div>
-
-              <div className="flex items-center gap-3">
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={workbenchEnabled}
-                  disabled={workbenchBusy}
-                  onClick={() => void toggleWorkbenchMode()}
-                  className={`min-h-[36px] rounded-lg border px-3 py-1.5 font-mono text-[12px] font-medium transition-colors disabled:opacity-50 ${
-                    workbenchEnabled
-                      ? "border-hairline bg-surface text-ink hover:border-muted"
-                      : "border-signal/60 bg-surface text-signal hover:border-signal"
-                  }`}
-                >
-                  Guardrails: {workbenchEnabled ? "On" : "Off"}
-                </button>
-
-                <button
-                  type="button"
-                  onClick={toggleTheme}
-                  aria-label={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
-                  aria-pressed={theme === "dark"}
-                  className="flex min-h-[36px] items-center gap-2 rounded-lg border border-hairline bg-surface px-3 py-1.5 text-[13px] text-muted transition-colors hover:border-muted hover:text-ink"
-                >
-                  {theme === "dark" ? <IconSun /> : <IconMoon />}
-                  <span className="hidden sm:inline">
-                    {theme === "dark" ? "Light" : "Dark"}
-                  </span>
-                </button>
-              </div>
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="hidden items-center gap-2 font-mono text-[11px] text-muted md:flex">
+              <span
+                className={`h-2 w-2 rounded-full ${
+                  connection === "online"
+                    ? "bg-emerald-500"
+                    : connection === "waking"
+                      ? "bg-amber-500"
+                      : "bg-muted"
+                }`}
+              />
+              <span>
+                {connection === "online" ? "Gateway Online" : "Connecting"}
+              </span>
+              <span>·</span>
+              <span>{streamConnected ? "SSE Live" : "Polling"}</span>
+              {continuousRunning && (
+                <>
+                  <span>·</span>
+                  <span className="text-signal">Sim Active</span>
+                </>
+              )}
             </div>
-          </header>
 
-          <main
-            id="main-content"
-            tabIndex={-1}
-            className="flex-1 px-4 pb-24 pt-8 focus:outline-none sm:px-8"
-          >
-            {children}
-          </main>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={workbenchEnabled}
+              disabled={workbenchBusy}
+              onClick={() => void toggleWorkbenchMode()}
+              className={`inline-flex min-h-[34px] items-center gap-2 rounded-lg border px-3 py-1.5 text-[12px] font-medium transition-colors ${
+                workbenchEnabled
+                  ? "border-ink bg-ink text-surface"
+                  : "border-signal/60 bg-signal/10 text-signal"
+              } disabled:opacity-50`}
+            >
+              <span
+                className={`h-2 w-2 rounded-full ${
+                  workbenchEnabled ? "bg-emerald-400" : "bg-signal"
+                }`}
+              />
+              {workbenchEnabled ? "Guardrails: On" : "Guardrails: Off"}
+            </button>
+
+            <button
+              type="button"
+              onClick={toggleTheme}
+              aria-label={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
+              className="inline-flex min-h-[34px] items-center justify-center rounded-lg border border-hairline bg-paper px-2.5 text-muted transition-colors hover:text-ink"
+            >
+              {theme === "dark" ? <IconSun /> : <IconMoon />}
+            </button>
+          </div>
         </div>
-      </div>
+      </header>
+
+      <main id="main-content" className="mx-auto max-w-7xl px-4 py-8 sm:px-6">
+        {children}
+      </main>
     </div>
   );
 }
