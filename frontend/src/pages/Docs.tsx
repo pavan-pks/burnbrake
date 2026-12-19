@@ -30,7 +30,7 @@ export default function Docs() {
     <>
       <header>
         <h1>Docs</h1>
-        <p>How to connect an app, clear demo data, and self-host BurnBrake.</p>
+        <p>How to connect an app, manage workspace data, and self-host BurnBrake.</p>
       </header>
 
       <SectionCard title="1. Quick start (Python OpenAI SDK)">
@@ -61,9 +61,9 @@ curl -i ${PROXY_BASE_URL}/chat/completions \\
 # Repeat the exact same prompt 4+ times within 5 minutes to trigger HTTP 429`}</pre>
       </SectionCard>
 
-      <SectionCard title="3. Clear database / remove demo data">
+      <SectionCard title="3. Reset workspace database">
         <p style={{ fontSize: "0.88rem" }}>
-          If Neon still shows old rows from previous simulated runs, click Clear demo data in the Console, or run this SQL in Neon's SQL Editor to wipe all call logs, policies, and reports:
+          To clear all call logs, agent policies, and audit reports in PostgreSQL, run this SQL in Neon's SQL Editor:
         </p>
         <pre className="code-block">{`TRUNCATE TABLE llm_calls, agent_policies, reports RESTART IDENTITY CASCADE;`}</pre>
       </SectionCard>

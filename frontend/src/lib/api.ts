@@ -297,16 +297,6 @@ export async function getLatestReport(agentId: string): Promise<ReportRecord | n
   return (await res.json()) as ReportRecord;
 }
 
-export async function triggerDemoBatch(speed: "1x" | "10x" | "Instant" = "Instant"): Promise<void> {
-  await apiRequest(`/api/demo/trigger?speed=${encodeURIComponent(speed.toLowerCase())}`, {
-    method: "POST",
-  });
-}
-
-export async function resetDemo(): Promise<void> {
-  await apiRequest("/api/demo/reset", { method: "POST" });
-}
-
 export async function sendProxyTest(input: {
   agentId: string;
   apiKey: string;

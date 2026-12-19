@@ -62,7 +62,7 @@ export default function Layout({ children }: { children: ReactNode }) {
       <div className="main-wrap">
         <header className="topbar">
           <div className="row">
-            <span className="pill pill-cyan">v2 Control Plane</span>
+            <span className="pill pill-cyan">Control Plane</span>
             <span className="mono muted" style={{ fontSize: "0.78rem" }}>
               OpenAI-compatible inline firewall
             </span>

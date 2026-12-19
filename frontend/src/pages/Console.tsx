@@ -25,13 +25,11 @@ import {
   issueVirtualKey,
   listCredentials,
   listVirtualKeys,
-  resetDemo,
   resetPolicy,
   revokeVirtualKey,
   savePolicy,
   sendProxyTest,
   setWorkbenchMode,
-  triggerDemoBatch,
   type AgentPolicy,
   type AnalyticsResponse,
   type CallRecord,
@@ -774,44 +772,7 @@ print(resp.choices[0].message.content)`;
         </SectionCard>
       )}
 
-      <SectionCard
-        title="Registered agents"
-        right={
-          <div className="row">
-            <button
-              type="button"
-              className="btn btn-sm"
-              disabled={busy}
-              onClick={() => {
-                setBusy(true);
-                void triggerDemoBatch("Instant")
-                  .then(refresh)
-                  .catch((e: Error) => setError(e.message))
-                  .finally(() => setBusy(false));
-              }}
-            >
-              Simulate 1 batch
-            </button>
-            <button
-              type="button"
-              className="btn btn-sm btn-coral"
-              disabled={busy}
-              onClick={() => {
-                setBusy(true);
-                void resetDemo()
-                  .then(() => {
-                    setNotice("Cleared demo agent data");
-                    return refresh();
-                  })
-                  .catch((e: Error) => setError(e.message))
-                  .finally(() => setBusy(false));
-              }}
-            >
-              Clear demo data
-            </button>
-          </div>
-        }
-      >
+      <SectionCard title="Registered agents">
         <div className="table-wrap">
           <table>
             <thead>
