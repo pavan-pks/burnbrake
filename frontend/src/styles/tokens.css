@@ -1,0 +1,37 @@
+/* Hallmark · v2.0.0 · genre: modern-minimal · tone: technical-austere · theme: custom (warm paper, charcoal ink, vermilion signal) */
+/* critique: Restraint over decoration — no eyebrows, no tracked caps, no nested card soup, no decorative status dots. */
+
+:root {
+  --bg: #f6f4ef;
+  --surface: #ffffff;
+  --surface-subtle: #eeebe4;
+  --ink: #171715;
+  --ink-muted: #5e5c56;
+  --line: #dfdcd3;
+  --line-strong: #c8c4b8;
+  --signal: #c83e26;
+  --signal-hover: #ad331e;
+  --signal-soft: #f9ebe8;
+  --ok: #1f5c3a;
+  --ok-soft: #e9f2ed;
+
+  --font-sans: "IBM Plex Sans", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --radius: 6px;
+  --radius-sm: 4px;
+  --container: 1200px;
+  --gap: 24px;
+  --gap-sm: 12px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

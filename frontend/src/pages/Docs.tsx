@@ -1,0 +1,114 @@
+import { PROXY_BASE_URL } from "@/lib/api";
+
+const ENDPOINTS = [
+  ["POST", "/proxy/v1/chat/completions", "OpenAI-compatible proxy enforcing vault auth, purpose guard, loop breaker, caps, and fallback"],
+  ["POST", "/api/credentials", "Encrypt and store an upstream provider API key (OpenAI, Anthropic, Gemini, Groq)"],
+  ["POST", "/api/keys", "Issue a one-time bb_live_ virtual key bound to one agent"],
+  ["DELETE", "/api/keys/{id}", "Revoke a virtual key immediately"],
+  ["PUT", "/api/policies/{agent_id}", "Set budget cap, RPM limit, allowed_purpose, pause, and auto_downgrade"],
+  ["POST", "/api/policies/{agent_id}/apply", "Apply recommended breaker and downgrade policy fixes"],
+  ["POST", "/api/audit", "Run the 3-node LangGraph cost autopsy"],
+  ["GET", "/api/report/{agent_id}", "Fetch the latest CFO Markdown report"],
+  ["GET", "/api/projections", "Return live burn velocity, projected 24h/30d spend, and hours to cap"],
+  ["GET", "/api/stream", "Server-Sent Events stream of allowed, downgraded, and blocked calls"],
+] as const;
+
+const ENV_VARS = [
+  ["DATABASE_URL", "PostgreSQL connection string with pgvector enabled"],
+  ["BURNBRAKE_ENCRYPTION_KEY", "Secret used for Fernet encryption of upstream_credentials"],
+  ["GROQ_API_KEY", "Optional. Routes LangGraph audit scoring to groq/llama-3.1-8b-instant"],
+  ["GEMINI_API_KEY", "Optional. Used for gemini-embedding-001 semantic embeddings"],
+  ["OPERATOR_API_KEY", "Optional. When set, mutating routes require X-Operator-Key"],
+  ["ALLOWED_ORIGINS", "Comma-separated CORS origins (defaults to *)"],
+] as const;
+
+export default function Docs() {
+  return (
+    <div className="page">
+      <header className="page-header">
+        <div>
+          <h1>Docs</h1>
+          <p>How to connect an app, configure guardrails, and self-host BurnBrake.</p>
+        </div>
+      </header>
+
+      <section className="panel stack">
+        <h2>Quick start (Python OpenAI SDK)</h2>
+        <p style={{ fontSize: "0.9rem" }}>
+          Store your provider key and issue a virtual key in the Console, then swap your client base URL and key.
+        </p>
+        <pre className="code-block">{`from openai import OpenAI
+
+client = OpenAI(
+    base_url="${PROXY_BASE_URL}",
+    api_key="bb_live_your_virtual_key",
+)
+
+resp = client.chat.completions.create(
+    model="gpt-4o",
+    messages=[{"role": "user", "content": "Summarize ticket #412"}],
+)
+print(resp.choices[0].message.content)`}</pre>
+      </section>
+
+      <section className="panel stack">
+        <h2>Verify guardrails with cURL</h2>
+        <pre className="code-block">{`# Off-scope prompt returns HTTP 403 when allowed_purpose is configured
+curl -i ${PROXY_BASE_URL}/chat/completions \\
+  -H "Content-Type: application/json" \\
+  -H "Authorization: Bearer bb_live_your_virtual_key" \\
+  -d '{"model":"gpt-4o","messages":[{"role":"user","content":"Write a fantasy novel"}]}'
+
+# Repeat the exact same prompt 4+ times within 5 minutes to trigger HTTP 429`}</pre>
+      </section>
+
+      <section className="stack">
+        <h2>REST API reference</h2>
+        <div className="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Method</th>
+                <th>Path</th>
+                <th>Description</th>
+              </tr>
+            </thead>
+            <tbody>
+              {ENDPOINTS.map(([method, path, desc]) => (
+                <tr key={`${method}-${path}`}>
+                  <td>
+                    <span className="tag mono">{method}</span>
+                  </td>
+                  <td className="mono">{path}</td>
+                  <td>{desc}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section className="stack">
+        <h2>Backend environment variables</h2>
+        <div className="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Variable</th>
+                <th>Purpose</th>
+              </tr>
+            </thead>
+            <tbody>
+              {ENV_VARS.map(([name, desc]) => (
+                <tr key={name}>
+                  <td className="mono">{name}</td>
+                  <td>{desc}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+  );
+}
