@@ -1,7 +1,6 @@
 # BurnBrake
 
 <div align="center">
-  <img src="frontend/public/favicon.svg" alt="BurnBrake logo" width="56" height="56" />
   <p><strong>Inline AI Spend Circuit Breaker, Virtual Key Vault, and LangGraph Cost Auditor</strong></p>
 
   <p>
@@ -11,7 +10,6 @@
   </p>
 
   <p>
-    <a href="https://burnbrake-coral.vercel.app">Live App (Vercel)</a> ·
     <a href="https://burnbrake.onrender.com">Live API (Render)</a> ·
     <a href="https://burnbrake.onrender.com/docs">Swagger /docs</a> ·
     <a href="https://youtu.be/ko4wxnijDek">Demo Video</a> ·
@@ -25,7 +23,7 @@
 
 ## Overview
 
-**BurnBrake** is an OpenAI-compatible HTTP proxy (`POST /proxy/v1/chat/completions`) and operator control center that sits between AI applications and upstream LLM providers (OpenAI, Anthropic, Google Gemini, Groq). Every request clears deterministic pre-dispatch gates before upstream billing occurs, while a 3-node LangGraph workflow (`POST /api/audit`) analyzes historical spend without double-counting.
+**BurnBrake** is a FastAPI OpenAI-compatible HTTP proxy (`POST /proxy/v1/chat/completions`) that sits between AI applications and upstream LLM providers (OpenAI, Anthropic, Google Gemini, Groq). Every request clears deterministic pre-dispatch gates before upstream billing occurs, while a 3-node LangGraph workflow (`POST /api/audit`) analyzes historical spend without double-counting.
 
 ### Implemented Capabilities
 
@@ -59,34 +57,16 @@ flowchart LR
   DB <--> LG["POST /api/audit (LangGraph)<br/>redundancy_detector -> model_router -> report_generator"]
 ```
 
-### Repository Layout
-
-| Path | Contents |
-| :--- | :--- |
-| `backend/` | `main.py`, `proxy.py`, `vault.py`, `purpose_guard.py`, `projections.py`, `database.py`, `embeddings.py`, `events.py`, `graph.py`, `victim_agent.py`, `schema.sql`, `agents/`, `tests/` |
-| `frontend/` | React 18, TypeScript, Vite 5, Tailwind CSS 3, Recharts 3, `@xyflow/react`, Vitest (`src/components/__tests__/`), Playwright (`e2e/`) |
-| `docs/` | `architecture/` (`PRD-v2.md`, `GLOSSARY.md`, ADRs) and `screenshots/` |
-| `.github/workflows/ci.yml` | `backend`, `postgres-integration` (`pgvector/pgvector:pg16`), and `frontend` jobs |
-
 ---
 
 ## Verification & Reproducible Benchmarks
-
-Every metric below comes from running the checked-in test and benchmark scripts directly.
-
-### 1. Automated Test Matrix
 
 | Suite | Command | Observed Result | Scope / Conditions |
 | :--- | :--- | :--- | :--- |
 | Backend unit & API | `pytest tests -v` | **18 passed, 2 skipped** | Uses `InMemoryFakeDB` + mocked `litellm.acompletion`; `test_postgres_integration.py` skips when `TEST_DATABASE_URL` is unset |
 | Real PostgreSQL + `pgvector` | `pytest tests/test_postgres_integration.py -v` | **2 tests** (runs in CI) | Runs against `pgvector/pgvector:pg16` in `.github/workflows/ci.yml` (`postgres-integration` job) |
-| Frontend components | `npm test` | **3 passed** | Vitest + React Testing Library (`ControlCenter.test.tsx`) |
-| Browser E2E | `npm run test:e2e` | **1 passed** | Playwright Chromium (`e2e/control-center.spec.ts`) with mocked `/api/**` routes |
-| Typecheck, build & lint | `npm run build && npm run lint` | **Passed** | `tsc --noEmit`, `vite build`, ESLint |
 
-### 2. Deterministic Gate Evaluation (`python tests/eval_gates.py`)
-
-Evaluates the offline/deterministic gate paths with no external API keys required (`6.45 ms` observed on Windows dev machine):
+### Deterministic Gate Evaluation (`python tests/eval_gates.py`)
 
 | Gate | Cases | Key Metric | False-Positive Rate |
 |---|---:|---|---|
@@ -94,9 +74,7 @@ Evaluates the offline/deterministic gate paths with no external API keys require
 | Exact-Prompt Loop Breaker (`_PromptLoopCache` / HTTP 429) | 15 | Retry Catch Rate 100.0% | 0.0% |
 | Frontier Fallback Validator (`_needs_frontier_fallback`) | 8 | Accuracy 100.0% | — |
 
-### 3. In-Process Proxy Benchmark (`python tests/benchmark_proxy.py`)
-
-50-request `TestClient` run (30 loop retries + 20 distinct prompts, deterministic token/cost accounting; latency is hardware-dependent):
+### In-Process Proxy Benchmark (`python tests/benchmark_proxy.py`)
 
 ```text
 === BurnBrake Inline Proxy Benchmark (In-Process TestClient) ===
@@ -117,35 +95,20 @@ Evaluates the offline/deterministic gate paths with no external API keys require
 
 ## Setup & Environment
 
-### Windows Quick Start
-
-```bat
-start.bat
+```powershell
+# Windows quick start (starts FastAPI + opens /docs)
+.\start.bat
 ```
 
-Initializes `backend\.venv`, installs backend/frontend dependencies, starts Uvicorn on `:8000` and Vite on `:5173`, and opens the UI.
-
-### Manual Setup
-
+Manual setup:
 ```bash
-# 1. Backend
 cd backend
 python -m venv .venv
 # Linux/macOS: source .venv/bin/activate | Windows: .venv\Scripts\activate
 pip install -r requirements.txt pytest
 cp .env.example .env
 uvicorn main:app --reload --port 8000
-
-# 2. Frontend
-cd ../frontend
-npm install
-cp .env.local.example .env.local
-npm run dev
 ```
-
-Apply `backend/schema.sql` to PostgreSQL (`pgvector` enabled) before production use (`init_db()` also executes `schema.sql` on startup).
-
-### Backend Environment Variables (`backend/.env.example`)
 
 | Variable | Purpose |
 | :--- | :--- |
@@ -156,22 +119,10 @@ Apply `backend/schema.sql` to PostgreSQL (`pgvector` enabled) before production 
 | `OPERATOR_API_KEY` | Optional; when set, mutating endpoints require `X-Operator-Key` |
 | `ALLOWED_ORIGINS` | Comma-separated CORS origins (defaults to `*`) |
 
-### Demo Note
-
-The **1 batch** and **Continuous demo** controls on `/` execute simulated traffic (`victim_agent.py`) so evaluators can inspect live SSE counterfactual divergence without API keys; `/proxy/v1/chat/completions` is the live OpenAI-compatible proxy path.
-
----
-
-## Screenshots
-
-| Live Monitor (`/`) | Cost Audit (`/audit`) | Autopsy Report (`/report`) |
-| :---: | :---: | :---: |
-| ![Live Monitor](docs/screenshots/monitor.png) | ![Cost Audit](docs/screenshots/audit.png) | ![Autopsy Report](docs/screenshots/report.png) |
-
 ---
 
 ## Third-Party Attribution & License
 
-Built during the Zyrelyx Global AI Hackathon (**Dec 1 – Dec 31, 2026**). Open-source and external components used: FastAPI, Uvicorn, Pydantic, LiteLLM, LangGraph, `psycopg`, `pgvector`, `cryptography`, Neon PostgreSQL, Google Gemini (`google-genai`), Groq, React 18, React Router, Vite 5, Tailwind CSS 3, Recharts, `@xyflow/react`, `react-markdown`, `remark-gfm`, Fontsource Geist Sans/Mono, Vitest, `@testing-library/react`, Playwright, and Shields.io.
+Built during the Zyrelyx Global AI Hackathon (**Dec 1 – Dec 31, 2026**). Open-source and external components used: FastAPI, Uvicorn, Pydantic, LiteLLM, LangGraph, `psycopg`, `pgvector`, `cryptography`, Neon PostgreSQL, Google Gemini (`google-genai`), Groq, and Shields.io.
 
 - **Author:** Pavan (`pavan-pks`) · **License:** [MIT](LICENSE)
