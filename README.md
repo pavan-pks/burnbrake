@@ -12,8 +12,8 @@
 
   <p>
     <a href="https://burnbrake-coral.vercel.app">Live App (Vercel)</a> ·
-    <a href="https://burnbrake.onrender.com">Live API (Render)</a> ·
-    <a href="https://burnbrake.onrender.com/docs">Swagger /docs</a> ·
+    <a href="https://burnbrake.fly.dev">Live API (Fly.io)</a> ·
+    <a href="https://burnbrake.fly.dev/docs">Swagger /docs</a> ·
     <a href="https://youtu.be/ko4wxnijDek">Demo Video</a> ·
     <a href="#architecture">Architecture</a> ·
     <a href="#verification--reproducible-benchmarks">Benchmarks &amp; Tests</a> ·
@@ -159,7 +159,7 @@ npm run dev
 | `OPERATOR_API_KEY` | Optional; when set, mutating, audit, and call-log routes require `X-Operator-Key` (enter in the Console top bar) |
 | `ALLOW_UNAUTHENTICATED_PROXY` | Optional (`true`/`false`); defaults open only when `OPERATOR_API_KEY` is unset |
 | `ALLOWED_ORIGINS` | Comma-separated CORS origins (defaults to `*`) |
-| `VITE_API_URL` | Frontend build-time backend URL (e.g. `https://burnbrake.onrender.com`) |
+| `VITE_API_URL` | Frontend build-time backend URL (e.g. `https://burnbrake.fly.dev`) |
 
 ---
 
