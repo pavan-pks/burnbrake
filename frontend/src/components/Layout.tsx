@@ -1,18 +1,19 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Link, useLocation } from "react-router-dom";
 import BurnBrakeLogo from "@/components/BurnBrakeLogo";
-import { GITHUB_URL, PROXY_BASE_URL, getOperatorKey, setOperatorKey } from "@/lib/api";
 import {
   IconAbout,
   IconAudit,
   IconConsole,
   IconDocs,
   IconGitHub,
+  IconKey,
   IconMoon,
   IconOverview,
   IconPower,
   IconSun,
 } from "@/components/Icons";
+import { GITHUB_URL, PROXY_BASE_URL, getOperatorKey, setOperatorKey } from "@/lib/api";
 
 const THEME_STORAGE_KEY = "burnbrake_theme";
 type ThemeMode = "light" | "dark";
@@ -28,11 +29,10 @@ function readInitialTheme(): ThemeMode {
 }
 
 const NAV_ITEMS = [
-  { to: "/", label: "Overview", Icon: IconOverview },
-  { to: "/console", label: "Gateway Console", Icon: IconConsole },
-  { to: "/audit", label: "Multi-Agent Audit", Icon: IconAudit },
+  { to: "/", label: "Agents", Icon: IconOverview },
+  { to: "/keys", label: "API Keys", Icon: IconKey },
+  { to: "/audit", label: "Cost Audit", Icon: IconAudit },
   { to: "/docs", label: "Docs", Icon: IconDocs },
-  { to: "/about", label: "About", Icon: IconAbout },
 ] as const;
 
 export default function Layout({ children }: { children: ReactNode }) {
@@ -58,6 +58,11 @@ export default function Layout({ children }: { children: ReactNode }) {
     setTheme((prev) => (prev === "light" ? "dark" : "light"));
   };
 
+  const isNavActive = (to: string) => {
+    if (to === "/") return pathname === "/" || pathname.startsWith("/agents/");
+    return pathname === to;
+  };
+
   return (
     <div className="app-shell">
       <aside className="sidebar">
@@ -72,8 +77,8 @@ export default function Layout({ children }: { children: ReactNode }) {
               <Link
                 key={to}
                 to={to}
-                aria-current={pathname === to ? "page" : undefined}
-                className={`sidebar-link${pathname === to ? " active" : ""}`}
+                aria-current={isNavActive(to) ? "page" : undefined}
+                className={`sidebar-link${isNavActive(to) ? " active" : ""}`}
               >
                 <Icon size={16} />
                 <span>{label}</span>
@@ -93,12 +98,20 @@ export default function Layout({ children }: { children: ReactNode }) {
           >
             {PROXY_BASE_URL}
           </div>
+          <Link
+            to="/about"
+            aria-current={pathname === "/about" ? "page" : undefined}
+            className={`sidebar-link${pathname === "/about" ? " active" : ""}`}
+          >
+            <IconAbout size={16} />
+            <span>About</span>
+          </Link>
           <a
             href={GITHUB_URL}
             target="_blank"
             rel="noreferrer"
             className="btn btn-sm"
-            style={{ marginTop: 6 }}
+            style={{ marginTop: 2 }}
           >
             <IconGitHub />
             <span>GitHub Repository</span>
@@ -137,13 +150,13 @@ export default function Layout({ children }: { children: ReactNode }) {
               {theme === "light" ? <IconMoon /> : <IconSun />}
               <span>{theme === "light" ? "Dark" : "Light"}</span>
             </button>
-            <Link to="/docs" className="btn btn-sm">
-              <IconDocs size={14} />
-              <span>Docs</span>
+            <Link to="/keys" className="btn btn-sm">
+              <IconKey size={14} />
+              <span>API Keys</span>
             </Link>
-            <Link to="/console" className="btn btn-sm btn-cyan">
+            <Link to="/" className="btn btn-sm btn-cyan">
               <IconConsole size={14} />
-              <span>Open Console</span>
+              <span>Agents</span>
             </Link>
           </div>
         </header>

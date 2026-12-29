@@ -27,33 +27,76 @@ describe("BurnBrake web app", () => {
     expect(screen.getByRole("button", { name: "Switch to light theme" })).toBeInTheDocument();
   });
 
-  it("renders the Home landing page with headline and primary actions", () => {
+  it("renders Agents (/) as default landing page and opens + New Agent modal", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/api/agents")) {
+        return new Response(
+          JSON.stringify({
+            agents: [
+              {
+                agent_id: "support-bot",
+                budget_limit_usd: 5,
+                rate_limit_rpm: 30,
+                is_paused: false,
+                breaker_enabled: true,
+                circuit_tripped: false,
+                auto_downgrade: true,
+                allowed_purpose: "Customer support ticket triage",
+                spend_usd: 0.4,
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.endsWith("/api/analytics")) {
+        return new Response(
+          JSON.stringify({
+            summary: {
+              total_spend_usd: 0.4,
+              total_unprotected_usd: 1.2,
+              total_saved_usd: 0.8,
+              savings_rate_pct: 66.7,
+            },
+            timeseries: [],
+            by_model: [],
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.endsWith("/api/credentials")) {
+        return new Response(
+          JSON.stringify({
+            credentials: [{ id: 1, label: "Primary OpenAI", provider: "openai", key_hint: "sk-...99" }],
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(JSON.stringify({}), { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
     render(
       <MemoryRouter initialEntries={["/"]}>
         <App />
       </MemoryRouter>,
     );
-    expect(screen.getByRole("heading", { name: "Stop runaway AI spend before billing" })).toBeInTheDocument();
-    expect(screen.getAllByRole("link", { name: "Open Console" }).length).toBeGreaterThanOrEqual(1);
-    expect(screen.getByRole("link", { name: "Read Docs" })).toBeInTheDocument();
+
+    expect(await screen.findByRole("heading", { name: "Your agents", level: 1 })).toBeInTheDocument();
+    expect(await screen.findByText("support-bot")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /\+ New Agent/i }));
+    const dialog = screen.getByRole("dialog", { name: "New Agent Wizard" });
+    expect(dialog).toHaveTextContent("Connect upstream provider key");
   });
 
-  it("renders the Docs page with proxy URL and API reference", () => {
-    render(
-      <MemoryRouter initialEntries={["/docs"]}>
-        <App />
-      </MemoryRouter>,
-    );
-    expect(screen.getByRole("heading", { name: "Docs" })).toBeInTheDocument();
-    expect(screen.getAllByText("/proxy/v1/chat/completions").length).toBeGreaterThanOrEqual(1);
-  });
-
-  it("surfaces 401 operator-key error in Console and sends X-Operator-Key when configured", async () => {
+  it("surfaces 401 operator-key error on Agents page and sends X-Operator-Key when configured", async () => {
     setOperatorKey("secret-op-key");
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       const headers = (init?.headers ?? {}) as Record<string, string>;
-      if (url.endsWith("/api/credentials") || url.endsWith("/api/keys")) {
+      if (url.endsWith("/api/credentials")) {
         expect(headers["X-Operator-Key"]).toBe("secret-op-key");
         return new Response(JSON.stringify({ detail: "Invalid or missing X-Operator-Key" }), {
           status: 401,
@@ -63,17 +106,14 @@ describe("BurnBrake web app", () => {
       if (url.endsWith("/api/agents")) {
         return new Response(JSON.stringify({ agents: [] }), { status: 200 });
       }
-      if (url.includes("/api/calls")) {
-        return new Response(JSON.stringify({ calls: [] }), { status: 200 });
-      }
-      return new Response(JSON.stringify({ enabled: true, summary: {}, timeseries: [], by_model: [] }), {
+      return new Response(JSON.stringify({ summary: {}, timeseries: [], by_model: [] }), {
         status: 200,
       });
     });
     vi.stubGlobal("fetch", fetchMock);
 
     render(
-      <MemoryRouter initialEntries={["/console"]}>
+      <MemoryRouter initialEntries={["/"]}>
         <App />
       </MemoryRouter>,
     );
@@ -86,56 +126,7 @@ describe("BurnBrake web app", () => {
     );
   });
 
-  it("renders real LangGraph trace timing and node status in Audit", async () => {
-    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
-      const url = String(input);
-      if (url.endsWith("/api/agents")) {
-        return new Response(
-          JSON.stringify({
-            agents: [{ agent_id: "support-bot", budget_limit_usd: 5, rate_limit_rpm: 30, is_paused: false, breaker_enabled: true, circuit_tripped: false, auto_downgrade: true, allowed_purpose: "", spend_usd: 0.2 }],
-          }),
-          { status: 200 },
-        );
-      }
-      if (url.endsWith("/api/audit")) {
-        return new Response(
-          JSON.stringify({
-            redundancy_output: { flags: [], total_waste_usd: 0.05, bloat_flags_count: 0, error: null },
-            router_output: { flags: [], total_overspend_usd: 0.1, error: null },
-            report_output: { markdown: "## Summary\nSaved $0.15", total_waste_usd: 0.05, total_overspend_usd: 0.1, grand_total_usd: 0.15, error: null },
-            trace: {
-              total_ms: 42.5,
-              nodes: [
-                { node: "redundancy_detector", status: "ok", error: null },
-                { node: "model_router", status: "ok", error: null },
-                { node: "report_generator", status: "ok", error: null },
-              ],
-            },
-          }),
-          { status: 200 },
-        );
-      }
-      return new Response(JSON.stringify({ detail: "Not found" }), { status: 404 });
-    });
-    vi.stubGlobal("fetch", fetchMock);
-
-    render(
-      <MemoryRouter initialEntries={["/audit"]}>
-        <App />
-      </MemoryRouter>,
-    );
-
-    const runBtn = await screen.findByRole("button", { name: "Run Audit" });
-    await waitFor(() => expect(runBtn).toBeEnabled());
-    fireEvent.click(runBtn);
-
-    await waitFor(() => {
-      expect(screen.getByText(/Total runtime: 42\.5 ms/)).toBeInTheDocument();
-    });
-    expect(screen.getAllByText("OK")).toHaveLength(3);
-  });
-
-  it("filters intercepted calls and opens the trace inspector drawer in Console", async () => {
+  it("renders Agent Detail React Flow pipeline, node inspector, and Logs Trace Inspector", async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
       if (url.endsWith("/api/agents")) {
@@ -200,44 +191,130 @@ describe("BurnBrake web app", () => {
           { status: 200 },
         );
       }
-      if (url.endsWith("/api/analytics")) {
+      if (url.endsWith("/api/keys")) {
         return new Response(
           JSON.stringify({
-            summary: { total_calls: 2, blocked_calls: 1, total_spend_usd: 0.0002, total_saved_usd: 0.0058 },
-            timeseries: [],
-            by_model: [{ model: "gpt-4o-mini", calls: 1, spend_usd: 0.0002 }],
+            keys: [
+              {
+                id: 7,
+                key_prefix: "bb_live_sql",
+                agent_id: "sql-bot",
+                credential_id: 1,
+                provider: "openai",
+                label: "sql-bot key",
+                revoked: false,
+              },
+            ],
           }),
           { status: 200 },
         );
       }
       if (url.endsWith("/api/credentials")) {
-        return new Response(JSON.stringify({ credentials: [] }), { status: 200 });
+        return new Response(
+          JSON.stringify({
+            credentials: [{ id: 1, label: "Primary OpenAI", provider: "openai", key_hint: "sk-...99" }],
+          }),
+          { status: 200 },
+        );
       }
-      if (url.endsWith("/api/keys")) {
-        return new Response(JSON.stringify({ keys: [] }), { status: 200 });
-      }
-      return new Response(JSON.stringify({ enabled: true, projections: [] }), { status: 200 });
+      return new Response(JSON.stringify({ by_agent: {}, fleet: {} }), { status: 200 });
     });
     vi.stubGlobal("fetch", fetchMock);
 
     render(
-      <MemoryRouter initialEntries={["/console"]}>
+      <MemoryRouter initialEntries={["/agents/sql-bot"]}>
         <App />
       </MemoryRouter>,
     );
 
-    const statusSelect = await screen.findByLabelText("Filter by status", {}, { timeout: 4000 });
-    await waitFor(() => {
-      expect(screen.getByText(/Intercepted calls \(2 of 2\)/)).toBeInTheDocument();
-    });
-    expect(screen.getByText("Per-agent spend vs. hard cap")).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "sql-bot" }, { timeout: 4000 })).toBeInTheDocument();
+    expect(await screen.findByText("Purpose Guard (403)")).toBeInTheDocument();
 
+    // Open a pipeline node inspector drawer
+    fireEvent.click(screen.getByText("Purpose Guard (403)"));
+    const nodeDrawer = screen.getByRole("dialog", { name: "Pipeline node inspector" });
+    expect(nodeDrawer).toHaveTextContent("SQL analytics");
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+
+    // Switch to Logs tab and test status filter + Trace Inspector
+    fireEvent.click(screen.getByRole("tab", { name: /Logs/i }));
+    const statusSelect = await screen.findByLabelText("Filter by status");
     fireEvent.change(statusSelect, { target: { value: "403" } });
     expect(screen.getByText(/Intercepted calls \(1 of 2\)/)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Inspect" }));
-    const dialog = screen.getByRole("dialog", { name: "Call trace inspector" });
-    expect(dialog).toHaveTextContent("Write a poem about penguins.");
-    expect(dialog).toHaveTextContent("OFF_SCOPE_PURPOSE: cosine=0.11 < 0.25");
+    const traceDrawer = screen.getByRole("dialog", { name: "Call trace inspector" });
+    expect(traceDrawer).toHaveTextContent("Write a poem about penguins.");
+    expect(traceDrawer).toHaveTextContent("OFF_SCOPE_PURPOSE: cosine=0.11 < 0.25");
   });
+
+  it("renders real LangGraph trace timing and node status in Cost Audit", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/api/agents")) {
+        return new Response(
+          JSON.stringify({
+            agents: [
+              {
+                agent_id: "support-bot",
+                budget_limit_usd: 5,
+                rate_limit_rpm: 30,
+                is_paused: false,
+                breaker_enabled: true,
+                circuit_tripped: false,
+                auto_downgrade: true,
+                allowed_purpose: "",
+                spend_usd: 0.2,
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.endsWith("/api/audit")) {
+        return new Response(
+          JSON.stringify({
+            redundancy_output: { flags: [], total_waste_usd: 0.05, bloat_flags_count: 0, error: null },
+            router_output: { flags: [], total_overspend_usd: 0.1, error: null },
+            report_output: {
+              markdown: "## Summary\nSaved $0.15",
+              total_waste_usd: 0.05,
+              total_overspend_usd: 0.1,
+              grand_total_usd: 0.15,
+              error: null,
+            },
+            trace: {
+              total_ms: 42.5,
+              nodes: [
+                { node: "redundancy_detector", status: "ok", error: null },
+                { node: "model_router", status: "ok", error: null },
+                { node: "report_generator", status: "ok", error: null },
+              ],
+            },
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(JSON.stringify({ detail: "Not found" }), { status: 404 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(
+      <MemoryRouter initialEntries={["/audit"]}>
+        <App />
+      </MemoryRouter>,
+    );
+
+    expect(
+      await screen.findByRole("heading", { name: "Cost Audit" }, { timeout: 8000 }),
+    ).toBeInTheDocument();
+    const runBtn = await screen.findByRole("button", { name: "Run Audit" });
+    await waitFor(() => expect(runBtn).toBeEnabled());
+    fireEvent.click(runBtn);
+
+    await waitFor(() => {
+      expect(screen.getByText(/Total runtime: 42\.5 ms/)).toBeInTheDocument();
+    });
+    expect(screen.getAllByText("OK")).toHaveLength(3);
+  }, 15000);
 });

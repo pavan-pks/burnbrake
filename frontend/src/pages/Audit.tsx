@@ -150,7 +150,7 @@ export default function Audit() {
     <>
       <header className="row-between">
         <div>
-          <h1>Multi-Agent Audit</h1>
+          <h1>Cost Audit</h1>
           <p>
             Run the 3-node LangGraph workflow to quantify wasted spend and apply fixes in one click.
           </p>
