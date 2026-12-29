@@ -392,7 +392,7 @@ export default function KeysPage() {
                 className={`btn btn-sm${copiedSecret ? " btn-lime" : ""}`}
                 onClick={() => void copySecret(issuedSecret)}
               >
-                {copiedSecret ? "Copied" : "Copy"}
+                {copiedSecret ? "Copied ✓" : "Copy"}
               </button>
             </div>
           </div>
@@ -434,7 +434,7 @@ export default function KeysPage() {
                     <td>{k.provider || "—"}</td>
                     <td>
                       <span className={`pill ${k.revoked ? "pill-coral" : "pill-lime"}`}>
-                        {k.revoked ? "Revoked" : "Active"}
+                        {k.revoked ? "❚❚ Revoked" : "● Active"}
                       </span>
                     </td>
                     <td style={{ textAlign: "right" }}>

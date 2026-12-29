@@ -35,6 +35,7 @@ export default function AgentDetailPage() {
   const agentId = decodeURIComponent(id || "");
 
   const [tab, setTab] = useState<DetailTab>("pipeline");
+  const [logsStatusFilter, setLogsStatusFilter] = useState<"all" | "allowed" | "403" | "429">("all");
   const [timeRange, setTimeRange] = useState<TimeRange>("24h");
   const [agents, setAgents] = useState<AgentPolicy[]>([]);
   const [calls, setCalls] = useState<CallRecord[]>([]);
@@ -225,10 +226,17 @@ export default function AgentDetailPage() {
   }
 
   const statusLabel = agent.is_paused
-    ? "Paused"
+    ? "❚❚ Paused"
     : agent.circuit_tripped
-      ? "Tripped"
-      : "Active";
+      ? "▲ Tripped"
+      : "● Active";
+
+  const blocked403Count = agentCalls.filter(
+    (c) => c.is_blocked && Boolean(c.block_reason?.includes("OFF_SCOPE")),
+  ).length;
+  const blocked429Count = agentCalls.filter(
+    (c) => c.is_blocked && !c.block_reason?.includes("OFF_SCOPE"),
+  ).length;
 
   const agentProj = projections?.by_agent?.[agent.agent_id];
   const spend = Number(agent.spend_usd ?? 0);
@@ -261,7 +269,7 @@ export default function AgentDetailPage() {
                   color: "var(--neon-amber)",
                 }}
               >
-                SHADOW
+                ⊘ Shadow
               </span>
             )}
           </div>
@@ -382,6 +390,31 @@ export default function AgentDetailPage() {
             />
           </section>
 
+          <SectionCard title="Blocked calls breakdown" subtitle="Click a count to jump directly to filtered logs">
+            <div className="row" style={{ gap: 10 }}>
+              <button
+                type="button"
+                className="btn btn-sm btn-coral numeric mono"
+                onClick={() => {
+                  setLogsStatusFilter("403");
+                  setTab("logs");
+                }}
+              >
+                403 Off-Scope: {blocked403Count} →
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm btn-coral numeric mono"
+                onClick={() => {
+                  setLogsStatusFilter("429");
+                  setTab("logs");
+                }}
+              >
+                429 Loop / Cap: {blocked429Count} →
+              </button>
+            </div>
+          </SectionCard>
+
           <SectionCard title="Spend vs Cap">
             <div className="stack" style={{ gap: 8 }}>
               <div className="row-between mono numeric" style={{ fontSize: "0.85rem" }}>
@@ -488,6 +521,7 @@ export default function AgentDetailPage() {
           calls={agentCalls}
           analytics={agentAnalytics}
           agents={[agent]}
+          initialStatusFilter={logsStatusFilter}
         />
       )}
     </>

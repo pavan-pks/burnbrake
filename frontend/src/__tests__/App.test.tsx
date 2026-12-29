@@ -238,17 +238,22 @@ describe("BurnBrake web app", () => {
     expect(await screen.findByRole("heading", { name: "sql-bot" }, { timeout: 4000 })).toBeInTheDocument();
     expect(await screen.findByText("Purpose Guard (403)")).toBeInTheDocument();
 
-    // Open a pipeline node inspector drawer
+    // Open a pipeline node inspector drawer and verify Unsaved changes bar
     fireEvent.click(screen.getByText("Purpose Guard (403)"));
     const nodeDrawer = screen.getByRole("dialog", { name: "Pipeline node inspector" });
     expect(nodeDrawer).toHaveTextContent("SQL analytics");
+    fireEvent.change(screen.getByLabelText("Allowed purpose"), {
+      target: { value: "SQL analytics and billing" },
+    });
+    expect(nodeDrawer).toHaveTextContent("Unsaved changes");
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
 
-    // Switch to Logs tab and test status filter + Trace Inspector
+    // Switch to Logs tab and test status filter + active filter chip + Trace Inspector
     fireEvent.click(screen.getByRole("tab", { name: /Logs/i }));
     const statusSelect = await screen.findByLabelText("Filter by status");
     fireEvent.change(statusSelect, { target: { value: "403" } });
     expect(screen.getByText(/Intercepted calls \(1 of 2\)/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Clear all" })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Inspect" }));
     const traceDrawer = screen.getByRole("dialog", { name: "Call trace inspector" });
@@ -257,6 +262,18 @@ describe("BurnBrake web app", () => {
     expect(traceDrawer).toHaveTextContent("Pre-dispatch gate waterfall");
     expect(traceDrawer).toHaveTextContent("03 Purpose Guard");
     expect(screen.getByRole("button", { name: "Copy as cURL" })).toBeInTheDocument();
+  });
+
+  it("renders tabbed Quickstart and Error Codes in Docs", () => {
+    render(
+      <MemoryRouter initialEntries={["/docs"]}>
+        <App />
+      </MemoryRouter>,
+    );
+    expect(screen.getByRole("heading", { name: "Docs", level: 1 })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "TypeScript" }));
+    expect(screen.getByText(/import OpenAI from "openai"/)).toBeInTheDocument();
+    expect(screen.getByText("Error Codes")).toBeInTheDocument();
   });
 
   it("renders real LangGraph trace timing and node status in Cost Audit", async () => {
