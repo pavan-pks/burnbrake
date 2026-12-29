@@ -302,6 +302,7 @@ def test_fail_mode_open_vs_closed_on_gate_timeout(monkeypatch):
 def test_permanent_delete_requires_revoked_virtual_key(monkeypatch):
     import vault as vault_mod
 
+    _wire_fake_db(monkeypatch)
     state = {1: {"id": 1, "revoked": False}}
 
     def fake_delete_permanently(key_id: int) -> str:
