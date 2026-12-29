@@ -31,6 +31,8 @@ ALTER TABLE llm_calls ADD COLUMN IF NOT EXISTS unprotected_cost_usd FLOAT DEFAUL
 ALTER TABLE llm_calls ADD COLUMN IF NOT EXISTS saved_usd FLOAT DEFAULT 0.0;
 ALTER TABLE llm_calls ADD COLUMN IF NOT EXISTS is_blocked BOOLEAN DEFAULT FALSE;
 ALTER TABLE llm_calls ADD COLUMN IF NOT EXISTS block_reason TEXT DEFAULT '';
+ALTER TABLE llm_calls ADD COLUMN IF NOT EXISTS would_have_blocked BOOLEAN DEFAULT FALSE;
+ALTER TABLE llm_calls ADD COLUMN IF NOT EXISTS gate_timings JSONB;
 
 CREATE INDEX IF NOT EXISTS llm_calls_embedding_idx
   ON llm_calls USING hnsw (embedding vector_cosine_ops);
@@ -60,6 +62,8 @@ ALTER TABLE agent_policies ADD COLUMN IF NOT EXISTS budget_limit_usd FLOAT DEFAU
 ALTER TABLE agent_policies ADD COLUMN IF NOT EXISTS rate_limit_rpm INTEGER DEFAULT 30;
 ALTER TABLE agent_policies ADD COLUMN IF NOT EXISTS blocked_calls INTEGER DEFAULT 0;
 ALTER TABLE agent_policies ADD COLUMN IF NOT EXISTS allowed_purpose TEXT DEFAULT '';
+ALTER TABLE agent_policies ADD COLUMN IF NOT EXISTS enforcement_mode VARCHAR DEFAULT 'enforce';
+ALTER TABLE agent_policies ADD COLUMN IF NOT EXISTS fail_mode VARCHAR DEFAULT 'open';
 
 CREATE TABLE IF NOT EXISTS reports (
   id SERIAL PRIMARY KEY,

@@ -35,9 +35,10 @@
   - Exact normalized repeat prompts short-circuit in memory (`_PromptLoopCache`) on the 4th+ call in 5 minutes (`HTTP 429`).
   - Semantic duplicates trip via 768-dim `pgvector` HNSW cosine similarity (`> 0.92`, `>= 3` similar calls in 5m).
   - `_ReservationTracker` uses a `threading.Lock()` over `(db_spend + in_flight_spend + reserved_cost)` and `(db_rpm + in_flight_calls)` so concurrent bursts do not overshoot caps.
-- **Complexity Auto-Downgrade & Frontier Fallback (`backend/proxy.py`):** Routine prompts downgrade to economical tiers (`gpt-4o-mini`, `claude-3-5-haiku`, `gemini-3.5-flash-lite`, `groq/llama-3.1-8b-instant`) using `MODEL_PRICING_PER_1M`. If a downgraded response fails `response_format: {"type": "json_object"}` parsing or `tool_choice: "required"`, BurnBrake automatically retries on the requested frontier model and bills both attempts.
+- **Complexity Auto-Downgrade & Fast-Path Downgrade (`backend/proxy.py`):** Routine prompts downgrade to economical tiers (`gpt-4o-mini`, `claude-3-5-haiku`, `gemini-3.5-flash-lite`, `groq/llama-3.1-8b-instant`) using `MODEL_PRICING_PER_1M`. If a downgraded response fails `response_format: {"type": "json_object"}` parsing or `tool_choice: "required"`, BurnBrake automatically retries on the requested frontier model and bills both attempts.
+- **Shadow & Fail-Mode Contracts (`backend/proxy.py`):** Per-agent `enforcement_mode` (`"enforce"` | `"shadow"`) lets teams dry-run Purpose Guard and Loop/Cap rules (`WOULD_BLOCK_403` / `WOULD_BLOCK_429`) before blocking live traffic, while `fail_mode` (`"open"` | `"closed"`) controls whether internal proxy timeouts (> `2.0s`) bypass upstream or return `HTTP 503`.
 - **Live Cap-Tied Projections (`backend/projections.py`):** `GET /api/projections` computes rolling `$/hr` burn rate, projected 24h/30d spend, and `hours_to_cap_exhaustion` per agent and fleet-wide.
-- **3-Node LangGraph Cost Autopsy (`backend/graph.py`, `backend/agents/`):** `redundancy_detector` -> `model_router` (uses `groq/llama-3.1-8b-instant` when `GROQ_API_KEY` is set, else `gemini/gemini-3.5-flash-lite`, with deterministic heuristic fallback) -> `report_generator`. Duplicate call IDs are excluded downstream so `grand_total_usd <= total_spend`, and `POST /api/audit` returns `trace` (`total_ms`, per-node `status`/`error`).
+- **3-Node LangGraph Cost Autopsy (`backend/graph.py`, `backend/agents/`):** `redundancy_detector` -> `complexity_auditor` (`model_router`, using `groq/llama-3.1-8b-instant` when `GROQ_API_KEY` is set, else `gemini/gemini-3.5-flash-lite`, with deterministic heuristic fallback) -> `report_generator`. Duplicate call IDs are excluded downstream so `grand_total_usd <= total_spend`, and `POST /api/audit` returns `trace` (`total_ms`, per-node `status`/`error`).
 - **Standalone External App (`demo-company/`):** **Northstar Desk AI** (`demo-company/index.html`) sends real HTTP requests to BurnBrake's proxy to demonstrate `200`, `403`, and `429` enforcement side-by-side with BurnBrake Console.
 
 ---
@@ -52,13 +53,25 @@ flowchart LR
   G1 --> G2["2. Purpose Guard (allowed_purpose -> 403 off_scope_purpose)"]
   G2 --> G3["3. Loop Breaker (_PromptLoopCache + pgvector > 0.92 -> 429)"]
   G3 --> G4["4. Atomic Budget & RPM (_ReservationTracker -> 429)"]
-  G4 --> G5["5. Auto-Downgrade + JSON/Tool Frontier Fallback"]
+  G4 --> G5["5. Fast-Path Downgrade + JSON/Tool Fallback"]
   G5 --> L["litellm.acompletion (in-memory key)"]
   P --> SSE["GET /api/stream (SSE)"]
   DB[("Neon PostgreSQL + pgvector")] <--> P
   DB <--> PROJ["GET /api/projections"]
-  DB <--> LG["POST /api/audit (LangGraph + trace)<br/>redundancy_detector -> model_router -> report_generator"]
+  DB <--> LG["POST /api/audit (LangGraph + trace)<br/>redundancy_detector -> complexity_auditor -> report_generator"]
 ```
+
+### Architecture Planes & Production Roadmap
+
+- **Data Plane (Inline Proxy, ~10.7 ms median block):** Synchronous/async-guarded pre-dispatch firewall (`POST /proxy/v1/chat/completions`) enforcing Vault Auth (`401`), Kill Switch (`429`), Purpose Guard (`403`), Loop & Atomic Cap (`429`), and **Fast-Path Downgrade** with explicit `enforcement_mode` (`enforce`/`shadow`) and `fail_mode` (`open`/`closed`) contracts.
+- **Control / Audit Plane (Async 3-Node LangGraph):** Out-of-band `POST /api/audit` workflow (`redundancy_detector -> complexity_auditor -> report_generator`) that quantifies historical waste and model over-provisioning without adding latency to live inference.
+
+**Known Trade-offs & Roadmap**
+- Redis / Postgres advisory locks for multi-replica `_ReservationTracker` & `_PromptLoopCache`
+- AWS KMS / Vault integration + Fernet master-key rotation
+- Full RBAC & policy-change audit trail
+- Slack / PagerDuty webhooks on circuit trip & 80% budget threshold
+- Provider billing reconciliation API
 
 ### Repository Layout
 
@@ -107,6 +120,13 @@ flowchart LR
 ---
 
 ## Setup & Environment
+
+### Self-Host Locally (Docker Compose)
+```bash
+cp .env.example .env
+docker compose up --build
+# Frontend: http://localhost:5173 | Backend API: http://localhost:8000/docs
+```
 
 ```powershell
 # Windows quick start (starts backend :8000 and frontend :5173)

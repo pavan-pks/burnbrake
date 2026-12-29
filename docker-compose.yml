@@ -1,0 +1,49 @@
+services:
+  db:
+    image: pgvector/pgvector:pg16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-burnbrake}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-burnbrake_dev_pw}
+      POSTGRES_DB: ${POSTGRES_DB:-burnbrake}
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-burnbrake} -d ${POSTGRES_DB:-burnbrake}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  backend:
+    build:
+      context: ./backend
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-burnbrake}:${POSTGRES_PASSWORD:-burnbrake_dev_pw}@db:5432/${POSTGRES_DB:-burnbrake}
+      BURNBRAKE_ENCRYPTION_KEY: ${BURNBRAKE_ENCRYPTION_KEY:-change-me-32-byte-url-safe-secret}
+      OPERATOR_API_KEY: ${OPERATOR_API_KEY:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-*}
+      ALLOW_UNAUTHENTICATED_PROXY: ${ALLOW_UNAUTHENTICATED_PROXY:-false}
+    ports:
+      - "8000:8000"
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        VITE_API_URL: ""
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      - "5173:80"
+
+volumes:
+  pgdata:

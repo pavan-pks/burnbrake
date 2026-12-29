@@ -191,7 +191,7 @@ export default function PolicyFlowCanvas({
 
   const globalTone: NodeTone = agent.circuit_tripped
     ? "tripped"
-    : agent.is_paused
+    : agent.is_paused || agent.enforcement_mode === "shadow"
       ? "paused"
       : "active";
 
@@ -221,11 +221,13 @@ export default function PolicyFlowCanvas({
         data: {
           idKey: "kill-switch",
           title: "Kill Switch",
-          summary: agent.circuit_tripped
-            ? "Tripped"
-            : agent.is_paused
-              ? "Paused"
-              : "Armed",
+          summary: `${
+            agent.circuit_tripped
+              ? "Tripped"
+              : agent.is_paused
+                ? "Paused"
+                : "Armed"
+          }${agent.enforcement_mode === "shadow" ? " · SHADOW" : ""}`,
           tone: globalTone,
           icon: <IconPower size={15} />,
           selected: selectedNodeId === "kill-switch",
@@ -273,7 +275,7 @@ export default function PolicyFlowCanvas({
         x: 1200,
         data: {
           idKey: "auto-downgrade",
-          title: "Auto-Downgrade",
+          title: "Fast-Path Downgrade",
           summary: agent.auto_downgrade ? "On (economy tier)" : "Off",
           tone: agent.auto_downgrade ? "active" : "off",
           icon: <IconDownload size={15} />,
@@ -349,6 +351,8 @@ export default function PolicyFlowCanvas({
         breaker_enabled: patch.breaker_enabled ?? agent.breaker_enabled,
         auto_downgrade: patch.auto_downgrade ?? agent.auto_downgrade,
         allowed_purpose: patch.allowed_purpose ?? agent.allowed_purpose,
+        enforcement_mode: patch.enforcement_mode ?? agent.enforcement_mode ?? "enforce",
+        fail_mode: patch.fail_mode ?? agent.fail_mode ?? "open",
       });
       await onUpdated();
     } catch (err) {
@@ -542,6 +546,52 @@ resp = client.chat.completions.create(
                       Reset Tripped Circuit
                     </button>
                   )}
+                </div>
+
+                <div className="field" style={{ marginTop: 6 }}>
+                  <label>Enforcement mode</label>
+                  <div className="row" role="group" aria-label="Enforcement mode">
+                    <button
+                      type="button"
+                      className={`btn btn-sm${(agent.enforcement_mode ?? "enforce") === "enforce" ? " btn-cyan" : ""}`}
+                      disabled={busy}
+                      onClick={() => void persistPolicy({ enforcement_mode: "enforce" })}
+                    >
+                      Enforce
+                    </button>
+                    <button
+                      type="button"
+                      className={`btn btn-sm${agent.enforcement_mode === "shadow" ? " btn-cyan" : ""}`}
+                      disabled={busy}
+                      onClick={() => void persistPolicy({ enforcement_mode: "shadow" })}
+                    >
+                      Shadow
+                    </button>
+                  </div>
+                  <span className="muted" style={{ fontSize: "0.76rem" }}>
+                    Shadow logs WOULD BLOCK decisions without blocking live traffic.
+                  </span>
+                </div>
+
+                <div className="field">
+                  <label htmlFor="node-fail-mode">Proxy failure behavior (fail_mode)</label>
+                  <select
+                    id="node-fail-mode"
+                    className="select"
+                    disabled={busy}
+                    value={agent.fail_mode ?? "open"}
+                    onChange={(e) =>
+                      void persistPolicy({
+                        fail_mode: e.target.value === "closed" ? "closed" : "open",
+                      })
+                    }
+                  >
+                    <option value="open">Fail Open</option>
+                    <option value="closed">Fail Closed</option>
+                  </select>
+                  <span className="muted" style={{ fontSize: "0.76rem" }}>
+                    Open = bypass on proxy error; Closed = return 503 to protect budget
+                  </span>
                 </div>
               </div>
             )}

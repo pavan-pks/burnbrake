@@ -135,7 +135,7 @@ export default function Audit() {
     {
       num: "02",
       key: "model_router",
-      name: "Complexity router",
+      name: "Complexity Auditor",
       desc: "Scores non-duplicate expensive calls (1-10) via Groq/Gemini without double-counting.",
     },
     {

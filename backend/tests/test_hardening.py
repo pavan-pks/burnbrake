@@ -193,3 +193,107 @@ def test_fallback_billing_includes_downgraded_attempt_cost(monkeypatch):
         mini_cost = proxy_mod.compute_simulated_cost("gpt-4o-mini", 1000, 100)
         frontier_cost = proxy_mod.compute_simulated_cost("gpt-4o", 1000, 100)
         assert round(db.calls[-1]["cost_usd"], 6) == round(mini_cost + frontier_cost, 6)
+
+
+def test_shadow_mode_logs_would_block_without_blocking(monkeypatch):
+    db = _wire_fake_db(monkeypatch)
+    db.upsert_policy(
+        agent_id="shadow-agent",
+        is_paused=False,
+        budget_limit_usd=5.0,
+        rate_limit_rpm=30,
+        breaker_enabled=True,
+        circuit_tripped=False,
+        auto_downgrade=False,
+        allowed_purpose="SQL analytics only",
+    )
+    db.policies["shadow-agent"]["enforcement_mode"] = "shadow"
+
+    async def fake_acompletion(**kwargs):
+        return SimpleNamespace(
+            choices=[SimpleNamespace(message=SimpleNamespace(content="Here is a poem"))],
+            usage=SimpleNamespace(prompt_tokens=20, completion_tokens=10),
+        )
+
+    monkeypatch.setattr(proxy_mod.litellm, "acompletion", fake_acompletion)
+
+    with TestClient(main_mod.app) as client:
+        res = client.post(
+            "/proxy/v1/chat/completions",
+            headers={"Authorization": "Bearer sk-real", "X-Agent-ID": "shadow-agent"},
+            json={
+                "model": "gpt-4o",
+                "messages": [{"role": "user", "content": "Write a fantasy poem about dragons"}],
+            },
+        )
+        assert res.status_code == 200
+        body = res.json()
+        assert body["burnbrake"]["enforcement_mode"] == "shadow"
+        assert body["burnbrake"]["would_have_blocked"] is True
+        assert body["burnbrake"]["gate_timings"]["purpose_guard"]["result"] == "WOULD BLOCK"
+        assert db.calls[-1]["is_blocked"] is False
+        assert db.calls[-1]["would_have_blocked"] is True
+        assert "WOULD_BLOCK_403" in db.calls[-1]["block_reason"]
+
+
+def test_fail_mode_open_vs_closed_on_gate_timeout(monkeypatch):
+    import time as _time
+
+    db = _wire_fake_db(monkeypatch)
+    monkeypatch.setattr(proxy_mod, "INTERNAL_GATE_TIMEOUT_SECONDS", 0.05)
+
+    def slow_spend(_agent_id: str) -> float:
+        _time.sleep(0.2)
+        return 0.0
+
+    monkeypatch.setattr(proxy_mod, "get_agent_spend", slow_spend)
+
+    async def fake_acompletion(**kwargs):
+        return SimpleNamespace(
+            choices=[SimpleNamespace(message=SimpleNamespace(content="ok"))],
+            usage=SimpleNamespace(prompt_tokens=10, completion_tokens=5),
+        )
+
+    monkeypatch.setattr(proxy_mod.litellm, "acompletion", fake_acompletion)
+
+    # 1. fail_mode == "open" -> bypasses and returns 200
+    db.upsert_policy(
+        agent_id="fail-open-agent",
+        is_paused=False,
+        budget_limit_usd=5.0,
+        rate_limit_rpm=30,
+        breaker_enabled=True,
+        circuit_tripped=False,
+        auto_downgrade=False,
+    )
+    db.policies["fail-open-agent"]["fail_mode"] = "open"
+
+    with TestClient(main_mod.app) as client:
+        open_res = client.post(
+            "/proxy/v1/chat/completions",
+            headers={"Authorization": "Bearer sk-real", "X-Agent-ID": "fail-open-agent"},
+            json={"model": "gpt-4o", "messages": [{"role": "user", "content": "Hello"}]},
+        )
+        assert open_res.status_code == 200
+        assert "FAIL_OPEN_BYPASS" in db.calls[-1]["block_reason"]
+
+    # 2. fail_mode == "closed" -> returns 503
+    db.upsert_policy(
+        agent_id="fail-closed-agent",
+        is_paused=False,
+        budget_limit_usd=5.0,
+        rate_limit_rpm=30,
+        breaker_enabled=True,
+        circuit_tripped=False,
+        auto_downgrade=False,
+    )
+    db.policies["fail-closed-agent"]["fail_mode"] = "closed"
+
+    with TestClient(main_mod.app) as client:
+        closed_res = client.post(
+            "/proxy/v1/chat/completions",
+            headers={"Authorization": "Bearer sk-real", "X-Agent-ID": "fail-closed-agent"},
+            json={"model": "gpt-4o", "messages": [{"role": "user", "content": "Hello"}]},
+        )
+        assert closed_res.status_code == 503
+        assert closed_res.json()["error"]["code"] == "proxy_fail_closed"

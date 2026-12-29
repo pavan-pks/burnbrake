@@ -63,6 +63,8 @@ class InMemoryFakeDB:
             "saved_usd": float(call_data.get("saved_usd", 0.0)),
             "is_blocked": bool(call_data.get("is_blocked", False)),
             "block_reason": str(call_data.get("block_reason") or ""),
+            "would_have_blocked": bool(call_data.get("would_have_blocked", False)),
+            "gate_timings": call_data.get("gate_timings"),
             "latency_ms": int(call_data.get("latency_ms", 0)),
             "embedding": call_data.get("embedding"),
             "timestamp": call_data.get("timestamp") or "2026-12-05T12:00:00+00:00",
@@ -84,6 +86,8 @@ class InMemoryFakeDB:
                 "auto_downgrade": False,
                 "blocked_calls": 0,
                 "allowed_purpose": "",
+                "enforcement_mode": "enforce",
+                "fail_mode": "open",
             }
         return dict(self.policies[agent_id])
 
@@ -98,6 +102,8 @@ class InMemoryFakeDB:
         auto_downgrade: bool,
         run_id: str = "live",
         allowed_purpose=None,
+        enforcement_mode: str = "enforce",
+        fail_mode: str = "open",
     ) -> dict:
         existing = self.get_policy(agent_id)
         tripped = True if existing["circuit_tripped"] else bool(circuit_tripped)
@@ -117,6 +123,8 @@ class InMemoryFakeDB:
                 if allowed_purpose is None
                 else str(allowed_purpose).strip()
             ),
+            "enforcement_mode": enforcement_mode if enforcement_mode in ("enforce", "shadow") else "enforce",
+            "fail_mode": fail_mode if fail_mode in ("open", "closed") else "open",
         }
         return dict(self.policies[agent_id])
 

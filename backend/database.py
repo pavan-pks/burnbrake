@@ -147,12 +147,14 @@ def insert_call(call_data: dict[str, Any]) -> int:
             run_id, agent_id, task_id, prompt, response,
             model, requested_model, served_model, pricing_simulated,
             tokens_in, tokens_out, cost_usd, unprotected_cost_usd, saved_usd, is_blocked, block_reason,
+            would_have_blocked, gate_timings,
             latency_ms, embedding, timestamp
         )
         VALUES (
             %s, %s, %s, %s, %s,
             %s, %s, %s, %s,
             %s, %s, %s, %s, %s, %s, %s,
+            %s, %s::jsonb,
             %s, %s::vector, COALESCE(%s::timestamptz, NOW())
         )
         RETURNING id;
@@ -165,6 +167,8 @@ def insert_call(call_data: dict[str, Any]) -> int:
     unprotected_cost_usd = float(
         call_data.get("unprotected_cost_usd", cost_usd + saved_usd)
     )
+    gate_timings_raw = call_data.get("gate_timings")
+    gate_timings_json = json.dumps(gate_timings_raw) if gate_timings_raw else None
     params = (
         call_data.get("run_id") or "live",
         call_data["agent_id"],
@@ -182,6 +186,8 @@ def insert_call(call_data: dict[str, Any]) -> int:
         saved_usd,
         bool(call_data.get("is_blocked", False)),
         str(call_data.get("block_reason") or ""),
+        bool(call_data.get("would_have_blocked", False)),
+        gate_timings_json,
         int(call_data.get("latency_ms", 0)),
         vector_literal,
         call_data.get("timestamp"),
@@ -461,6 +467,8 @@ def get_all_calls(limit: int = 30) -> list[dict[str, Any]]:
                     COALESCE(saved_usd, 0.0)::float AS saved_usd,
                     COALESCE(is_blocked, FALSE) AS is_blocked,
                     COALESCE(block_reason, '') AS block_reason,
+                    COALESCE(would_have_blocked, FALSE) AS would_have_blocked,
+                    gate_timings,
                     latency_ms,
                     timestamp
                 FROM llm_calls
@@ -489,6 +497,8 @@ def get_all_calls(limit: int = 30) -> list[dict[str, Any]]:
             "saved_usd": float(r["saved_usd"] or 0.0),
             "is_blocked": bool(r["is_blocked"]),
             "block_reason": str(r["block_reason"]),
+            "would_have_blocked": bool(r["would_have_blocked"]),
+            "gate_timings": r["gate_timings"] if isinstance(r["gate_timings"], dict) else None,
             "latency_ms": int(r["latency_ms"] or 0),
             "timestamp": r["timestamp"].isoformat() if r["timestamp"] else "",
         }
@@ -563,6 +573,8 @@ def get_calls_for_agent(agent_id: str, lookback_hours: int = 24) -> list[dict[st
                     cost_usd,
                     COALESCE(is_blocked, FALSE) AS is_blocked,
                     COALESCE(block_reason, '') AS block_reason,
+                    COALESCE(would_have_blocked, FALSE) AS would_have_blocked,
+                    gate_timings,
                     latency_ms,
                     timestamp
                 FROM llm_calls
@@ -591,6 +603,8 @@ def get_calls_for_agent(agent_id: str, lookback_hours: int = 24) -> list[dict[st
             "cost_usd": float(r["cost_usd"] or 0.0),
             "is_blocked": bool(r["is_blocked"]),
             "block_reason": str(r["block_reason"]),
+            "would_have_blocked": bool(r["would_have_blocked"]),
+            "gate_timings": r["gate_timings"] if isinstance(r["gate_timings"], dict) else None,
             "latency_ms": int(r["latency_ms"] or 0),
             "timestamp": r["timestamp"].isoformat() if r["timestamp"] else "",
         }
@@ -656,7 +670,9 @@ def get_policy(agent_id: str) -> dict[str, Any]:
                     COALESCE(circuit_tripped, circuit_open, FALSE) AS circuit_tripped,
                     COALESCE(auto_downgrade, FALSE) AS auto_downgrade,
                     COALESCE(blocked_calls, 0)::int AS blocked_calls,
-                    COALESCE(allowed_purpose, '') AS allowed_purpose
+                    COALESCE(allowed_purpose, '') AS allowed_purpose,
+                    COALESCE(enforcement_mode, 'enforce') AS enforcement_mode,
+                    COALESCE(fail_mode, 'open') AS fail_mode
                 FROM agent_policies
                 WHERE agent_id = %s;
                 """,
@@ -677,6 +693,8 @@ def get_policy(agent_id: str) -> dict[str, Any]:
             "auto_downgrade": get_workbench_mode(),
             "blocked_calls": 0,
             "allowed_purpose": "",
+            "enforcement_mode": "enforce",
+            "fail_mode": "open",
         }
     tripped = bool(row["circuit_tripped"])
     return {
@@ -691,6 +709,8 @@ def get_policy(agent_id: str) -> dict[str, Any]:
         "auto_downgrade": bool(row["auto_downgrade"]),
         "blocked_calls": int(row["blocked_calls"]),
         "allowed_purpose": str(row.get("allowed_purpose") or ""),
+        "enforcement_mode": str(row.get("enforcement_mode") or "enforce"),
+        "fail_mode": str(row.get("fail_mode") or "open"),
     }
 
 
@@ -773,7 +793,10 @@ def get_all_agents() -> list[dict[str, Any]]:
                     COALESCE(p.rate_limit_rpm, 30)::int AS rate_limit_rpm,
                     COALESCE(p.breaker_enabled, TRUE) AS breaker_enabled,
                     COALESCE(p.circuit_tripped, p.circuit_open, FALSE) AS circuit_tripped,
-                    COALESCE(p.auto_downgrade, FALSE) AS auto_downgrade
+                    COALESCE(p.auto_downgrade, FALSE) AS auto_downgrade,
+                    COALESCE(p.allowed_purpose, '') AS allowed_purpose,
+                    COALESCE(p.enforcement_mode, 'enforce') AS enforcement_mode,
+                    COALESCE(p.fail_mode, 'open') AS fail_mode
                 FROM call_stats c
                 FULL OUTER JOIN agent_policies p
                   ON c.agent_id = p.agent_id
@@ -793,6 +816,10 @@ def get_all_agents() -> list[dict[str, Any]]:
             "rate_limit_rpm": int(r["rate_limit_rpm"]),
             "breaker_enabled": bool(r["breaker_enabled"]),
             "circuit_tripped": bool(r["circuit_tripped"]),
+            "auto_downgrade": bool(r["auto_downgrade"]),
+            "allowed_purpose": str(r["allowed_purpose"]),
+            "enforcement_mode": str(r["enforcement_mode"]),
+            "fail_mode": str(r["fail_mode"]),
             "circuit_open": bool(r["circuit_tripped"]),
             "auto_downgrade": bool(r["auto_downgrade"]),
         }
@@ -810,21 +837,26 @@ def upsert_policy(
     auto_downgrade: bool,
     run_id: str = "live",
     allowed_purpose: Optional[str] = None,
+    enforcement_mode: str = "enforce",
+    fail_mode: str = "open",
 ) -> dict[str, Any]:
     """
     Upsert gateway policy settings for an agent.
     NEVER overwrites an existing circuit_tripped=TRUE back to FALSE (use reset_policy/apply_fix_policy).
     """
     incoming_tripped = bool(circuit_tripped) if circuit_tripped is not None else False
+    safe_enforcement = enforcement_mode if enforcement_mode in ("enforce", "shadow") else "enforce"
+    safe_fail_mode = fail_mode if fail_mode in ("open", "closed") else "open"
     with get_connection() as conn:
         with conn.cursor() as cur:
             cur.execute(
                 """
                 INSERT INTO agent_policies (
                     agent_id, run_id, is_paused, budget_limit_usd, rate_limit_rpm,
-                    breaker_enabled, circuit_tripped, circuit_open, auto_downgrade, allowed_purpose, updated_at
+                    breaker_enabled, circuit_tripped, circuit_open, auto_downgrade, allowed_purpose,
+                    enforcement_mode, fail_mode, updated_at
                 )
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, NOW())
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, NOW())
                 ON CONFLICT (agent_id)
                 DO UPDATE SET
                     is_paused = EXCLUDED.is_paused,
@@ -844,6 +876,8 @@ def upsert_policy(
                         WHEN %s IS NULL THEN COALESCE(agent_policies.allowed_purpose, '')
                         ELSE EXCLUDED.allowed_purpose
                     END,
+                    enforcement_mode = EXCLUDED.enforcement_mode,
+                    fail_mode = EXCLUDED.fail_mode,
                     updated_at = NOW();
                 """,
                 (
@@ -857,6 +891,8 @@ def upsert_policy(
                     incoming_tripped,
                     bool(auto_downgrade),
                     (allowed_purpose or "").strip(),
+                    safe_enforcement,
+                    safe_fail_mode,
                     allowed_purpose,
                 ),
             )

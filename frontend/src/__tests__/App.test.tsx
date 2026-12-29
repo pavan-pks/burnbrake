@@ -167,7 +167,7 @@ describe("BurnBrake web app", () => {
                 saved_usd: 0.0018,
                 is_blocked: false,
                 latency_ms: 145,
-                timestamp: "2026-12-19T12:00:00Z",
+                timestamp: new Date(Date.now() - 60_000).toISOString(),
               },
               {
                 id: 102,
@@ -183,8 +183,16 @@ describe("BurnBrake web app", () => {
                 saved_usd: 0.004,
                 is_blocked: true,
                 block_reason: "OFF_SCOPE_PURPOSE: cosine=0.11 < 0.25",
+                would_have_blocked: false,
+                gate_timings: {
+                  vault: { ms: 1.2, result: "PASS" },
+                  kill_switch: { ms: 0.4, result: "PASS" },
+                  purpose_guard: { ms: 8.5, result: "BLOCK 403" },
+                  loop_cap: { ms: 0.0, result: "PASS" },
+                  routing: { ms: 0.0, result: "PASS" },
+                },
                 latency_ms: 11,
-                timestamp: "2026-12-19T12:01:00Z",
+                timestamp: new Date().toISOString(),
               },
             ],
           }),
@@ -246,6 +254,9 @@ describe("BurnBrake web app", () => {
     const traceDrawer = screen.getByRole("dialog", { name: "Call trace inspector" });
     expect(traceDrawer).toHaveTextContent("Write a poem about penguins.");
     expect(traceDrawer).toHaveTextContent("OFF_SCOPE_PURPOSE: cosine=0.11 < 0.25");
+    expect(traceDrawer).toHaveTextContent("Pre-dispatch gate waterfall");
+    expect(traceDrawer).toHaveTextContent("03 Purpose Guard");
+    expect(screen.getByRole("button", { name: "Copy as cURL" })).toBeInTheDocument();
   });
 
   it("renders real LangGraph trace timing and node status in Cost Audit", async () => {

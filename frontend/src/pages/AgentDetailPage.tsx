@@ -23,6 +23,8 @@ import {
 } from "@/lib/api";
 
 type DetailTab = "pipeline" | "overview" | "logs";
+type TimeRange = "1h" | "24h" | "7d";
+const RANGE_HOURS: Record<TimeRange, number> = { "1h": 1, "24h": 24, "7d": 168 };
 
 function usd(v: number, digits = 4): string {
   return `$${Number.isFinite(v) ? v.toFixed(digits) : "0.0000"}`;
@@ -33,6 +35,7 @@ export default function AgentDetailPage() {
   const agentId = decodeURIComponent(id || "");
 
   const [tab, setTab] = useState<DetailTab>("pipeline");
+  const [timeRange, setTimeRange] = useState<TimeRange>("24h");
   const [agents, setAgents] = useState<AgentPolicy[]>([]);
   const [calls, setCalls] = useState<CallRecord[]>([]);
   const [keys, setKeys] = useState<VirtualKey[]>([]);
@@ -104,10 +107,15 @@ export default function AgentDetailPage() {
     [agents, agentId],
   );
 
-  const agentCalls = useMemo(
-    () => calls.filter((c) => c.agent_id === agentId),
-    [calls, agentId],
-  );
+  const agentCalls = useMemo(() => {
+    const cutoff = Date.now() - RANGE_HOURS[timeRange] * 3600_000;
+    return calls.filter((c) => {
+      if (c.agent_id !== agentId) return false;
+      if (!c.timestamp) return true;
+      const ms = Date.parse(c.timestamp);
+      return Number.isNaN(ms) || ms >= cutoff;
+    });
+  }, [calls, agentId, timeRange]);
 
   const agentKeys = useMemo(
     () => keys.filter((k) => k.agent_id === agentId),
@@ -244,8 +252,32 @@ export default function AgentDetailPage() {
             >
               {statusLabel}
             </span>
+            {agent.enforcement_mode === "shadow" && (
+              <span
+                className="pill mono"
+                style={{
+                  background: "rgba(251, 191, 36, 0.14)",
+                  borderColor: "var(--neon-amber)",
+                  color: "var(--neon-amber)",
+                }}
+              >
+                SHADOW
+              </span>
+            )}
           </div>
           <div className="row">
+            <div className="row" role="group" aria-label="Time range" style={{ gap: 4 }}>
+              {(["1h", "24h", "7d"] as const).map((r) => (
+                <button
+                  key={r}
+                  type="button"
+                  className={`btn btn-sm${timeRange === r ? " btn-cyan" : ""}`}
+                  onClick={() => setTimeRange(r)}
+                >
+                  {r}
+                </button>
+              ))}
+            </div>
             <button
               type="button"
               className={`btn btn-sm ${agent.is_paused ? "btn-lime" : "btn-coral"}`}

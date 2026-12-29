@@ -103,6 +103,8 @@ class PolicyUpdateRequest(BaseModel):
     circuit_tripped: Optional[bool] = None
     auto_downgrade: bool = False
     allowed_purpose: Optional[str] = Field(default=None, max_length=500)
+    enforcement_mode: str = Field(default="enforce", pattern="^(enforce|shadow)$")
+    fail_mode: str = Field(default="open", pattern="^(open|closed)$")
 
 
 @app.get("/")
@@ -369,6 +371,8 @@ def api_put_policy(agent_id: str, body: PolicyUpdateRequest):
         circuit_tripped=body.circuit_tripped,
         auto_downgrade=body.auto_downgrade,
         allowed_purpose=body.allowed_purpose,
+        enforcement_mode=body.enforcement_mode,
+        fail_mode=body.fail_mode,
     )
     broker.publish(
         {

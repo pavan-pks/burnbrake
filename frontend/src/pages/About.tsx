@@ -9,7 +9,7 @@ const GATES = [
   { num: "02", name: "Kill Switch", rule: "Per-agent pause state", outcome: "429 if paused" },
   { num: "03", name: "Purpose Guard", rule: "allowed_purpose intent check", outcome: "403 OFF_SCOPE" },
   { num: "04", name: "Loop & Cap Breaker", rule: "Cache + pgvector + atomic cap", outcome: "429 at limit" },
-  { num: "05", name: "Downgrade & Fallback", rule: "Complexity tier + JSON/tool retry", outcome: "Mini or frontier" },
+  { num: "05", name: "Fast-Path Downgrade", rule: "Complexity tier + JSON/tool retry", outcome: "Mini or frontier" },
 ] as const;
 
 export default function About() {

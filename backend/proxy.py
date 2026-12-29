@@ -1,3 +1,4 @@
+import concurrent.futures
 import json
 import logging
 import os
@@ -14,6 +15,14 @@ from pydantic import BaseModel, ConfigDict, Field
 
 litellm.drop_params = True
 logger = logging.getLogger("burnbrake.proxy")
+INTERNAL_GATE_TIMEOUT_SECONDS = 2.0
+
+
+def _run_with_timeout(fn: Callable[[], Any], timeout_s: float) -> Any:
+    """Run a synchronous internal gate check with a hard wall-clock timeout."""
+    with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+        fut = pool.submit(fn)
+        return fut.result(timeout=timeout_s)
 
 from database import (
     count_calls_last_minute,
@@ -242,6 +251,7 @@ def _log_blocked_call(
     latency_ms: int,
     timestamp: Optional[str],
     block_reason: str = "",
+    gate_timings: Optional[dict[str, Any]] = None,
 ) -> None:
     """Persist blocked call and increment blocked_calls counter."""
     try:
@@ -264,6 +274,8 @@ def _log_blocked_call(
                 "saved_usd": round(saved_usd, 8),
                 "is_blocked": True,
                 "block_reason": block_reason,
+                "would_have_blocked": False,
+                "gate_timings": gate_timings,
                 "latency_ms": latency_ms,
                 "embedding": None,
                 "timestamp": timestamp,
@@ -292,6 +304,9 @@ def _log_and_check_circuit(
     breaker_enabled: bool,
     timestamp: Optional[str],
     embedding_override: Optional[list[float]] = None,
+    would_have_blocked: bool = False,
+    block_reason: str = "",
+    gate_timings: Optional[dict[str, Any]] = None,
 ) -> None:
     """Embed prompt, persist call, and trip circuit breaker at >= 3 similar calls in 5 minutes."""
     try:
@@ -313,6 +328,9 @@ def _log_and_check_circuit(
                 "unprotected_cost_usd": unprotected_cost_usd,
                 "saved_usd": saved_usd,
                 "is_blocked": False,
+                "block_reason": block_reason,
+                "would_have_blocked": would_have_blocked,
+                "gate_timings": gate_timings,
                 "latency_ms": latency_ms,
                 "embedding": embedding,
                 "timestamp": timestamp,
@@ -454,8 +472,22 @@ def _run_pre_dispatch_gates(
     event_ts: str,
     background_tasks: Optional[BackgroundTasks],
     embedding_override: Optional[list[float]] = None,
-) -> tuple[Optional[tuple[int, dict[str, Any], dict[str, Any]]], str, bool, float, bool]:
+    vault_ms: float = 0.0,
+) -> tuple[Optional[tuple[int, dict[str, Any], dict[str, Any]]], str, bool, float, bool, dict[str, Any]]:
     """Shared deterministic gate sequence for both streaming and non-streaming proxy calls."""
+
+    gate_timings: dict[str, dict[str, Any]] = {
+        "vault": {"ms": round(vault_ms, 2), "result": "PASS"},
+        "kill_switch": {"ms": 0.0, "result": "PASS"},
+        "purpose_guard": {"ms": 0.0, "result": "PASS"},
+        "loop_cap": {"ms": 0.0, "result": "PASS"},
+        "routing": {"ms": 0.0, "result": "PASS"},
+    }
+    enforcement_mode = "enforce"
+    fail_mode = "open"
+    would_have_blocked = False
+    shadow_reason = ""
+    fail_open_reason = ""
 
     def _emit_block(
         reason: str,
@@ -468,12 +500,12 @@ def _run_pre_dispatch_gates(
             background_tasks.add_task(
                 _log_blocked_call,
                 run_id, agent_id, task_id, prompt_text, body.model,
-                est_avoided_cost, est_avoided_cost, 14, timestamp, reason,
+                est_avoided_cost, est_avoided_cost, 14, timestamp, reason, gate_timings,
             )
         else:
             _log_blocked_call(
                 run_id, agent_id, task_id, prompt_text, body.model,
-                est_avoided_cost, est_avoided_cost, 14, timestamp, reason,
+                est_avoided_cost, est_avoided_cost, 14, timestamp, reason, gate_timings,
             )
         broker.publish(
             {
@@ -487,104 +519,230 @@ def _run_pre_dispatch_gates(
                 "saved_usd": round(est_avoided_cost, 6),
                 "status": "blocked",
                 "reason": reason,
+                "enforcement_mode": enforcement_mode,
+                "would_have_blocked": False,
                 "log_line": f"BLOCKED ({status_code}) — {agent_id} ({body.model}) | {reason} | saved ${est_avoided_cost:.4f}",
                 "workbench_enabled": guardrails_on,
             }
         )
         return status_code, _openai_error(error_msg, err_type=err_type, code=code), {"outcome": "blocked", "reason": reason}
 
-    policy = get_policy(agent_id)
-    if not guardrails_on:
+    def _build_meta(breaker_flag: bool = False) -> dict[str, Any]:
+        return {
+            "enforcement_mode": enforcement_mode,
+            "fail_mode": fail_mode,
+            "would_have_blocked": would_have_blocked,
+            "reason": shadow_reason or fail_open_reason,
+            "gate_timings": gate_timings,
+            "breaker_enabled": breaker_flag,
+        }
+
+    ks_start = time.perf_counter_ns()
+    try:
+        policy = _run_with_timeout(lambda: get_policy(agent_id), INTERNAL_GATE_TIMEOUT_SECONDS)
+    except Exception as exc:
+        gate_timings["kill_switch"] = {
+            "ms": round((time.perf_counter_ns() - ks_start) / 1_000_000, 2),
+            "result": "FAIL OPEN",
+        }
+        fail_open_reason = f"FAIL_OPEN_BYPASS: policy lookup failed ({exc})"
         effective_model = body.model if caller_api_key else "gpt-4o"
-        return None, effective_model, False, 0.0, False
+        return None, effective_model, False, 0.0, False, _build_meta(False)
+
+    enforcement_mode = str(policy.get("enforcement_mode") or "enforce")
+    if enforcement_mode not in ("enforce", "shadow"):
+        enforcement_mode = "enforce"
+    fail_mode = str(policy.get("fail_mode") or "open")
+    if fail_mode not in ("open", "closed"):
+        fail_mode = "open"
+
+    if not guardrails_on:
+        gate_timings["kill_switch"]["ms"] = round((time.perf_counter_ns() - ks_start) / 1_000_000, 2)
+        effective_model = body.model if caller_api_key else "gpt-4o"
+        return None, effective_model, False, 0.0, False, _build_meta(False)
 
     if policy.get("is_paused"):
-        return _emit_block("KILL SWITCH ACTIVE", "Agent service paused by operator", code="agent_paused"), body.model, False, 0.0, False
+        gate_timings["kill_switch"] = {
+            "ms": round((time.perf_counter_ns() - ks_start) / 1_000_000, 2),
+            "result": "BLOCK 429",
+        }
+        return _emit_block("KILL SWITCH ACTIVE", "Agent service paused by operator", code="agent_paused"), body.model, False, 0.0, False, _build_meta(False)
 
     if policy.get("circuit_tripped") or policy.get("circuit_open"):
-        return (
-            _emit_block(
-                "99.4% loop match (circuit tripped)",
-                "BurnBrake Circuit Breaker: Runaway loop halted for this agent.",
-                code="circuit_tripped",
-            ),
-            body.model,
-            False,
-            0.0,
-            False,
-        )
-
-    allowed_purpose = str(policy.get("allowed_purpose") or "").strip()
-    if allowed_purpose:
-        from purpose_guard import evaluate_purpose
-
-        decision = evaluate_purpose(
-            prompt_text,
-            allowed_purpose,
-            embedding_fn=(
-                (lambda _t: embedding_override)
-                if embedding_override is not None
-                else get_embedding
-            ),
-        )
-        if not decision.allowed:
+        if enforcement_mode == "shadow":
+            would_have_blocked = True
+            shadow_reason = "WOULD_BLOCK_429: 99.4% loop match (circuit tripped)"
+            gate_timings["kill_switch"] = {
+                "ms": round((time.perf_counter_ns() - ks_start) / 1_000_000, 2),
+                "result": "WOULD BLOCK",
+            }
+        else:
+            gate_timings["kill_switch"] = {
+                "ms": round((time.perf_counter_ns() - ks_start) / 1_000_000, 2),
+                "result": "BLOCK 429",
+            }
             return (
                 _emit_block(
-                    decision.reason,
-                    decision.reason,
-                    status_code=403,
-                    err_type="permission_error",
-                    code="off_scope_purpose",
+                    "99.4% loop match (circuit tripped)",
+                    "BurnBrake Circuit Breaker: Runaway loop halted for this agent.",
+                    code="circuit_tripped",
                 ),
                 body.model,
                 False,
                 0.0,
                 False,
+                _build_meta(False),
             )
+    else:
+        gate_timings["kill_switch"]["ms"] = round((time.perf_counter_ns() - ks_start) / 1_000_000, 2)
 
+    active_gate = "purpose_guard"
+    gate_start = time.perf_counter_ns()
     breaker_enabled = bool(policy.get("breaker_enabled", True))
-    if breaker_enabled and _loop_cache.record_and_is_repeat_block(run_id, agent_id, prompt_text):
-        trip_circuit_policy(agent_id, run_id=run_id)
-        return (
-            _emit_block(
-                "100% loop match (fast-path cache)",
-                "BurnBrake Circuit Breaker: Runaway loop halted via fast-path cache.",
-                code="loop_detected",
-            ),
-            body.model,
-            False,
-            0.0,
-            breaker_enabled,
+    try:
+        allowed_purpose = str(policy.get("allowed_purpose") or "").strip()
+        if allowed_purpose:
+            from purpose_guard import evaluate_purpose
+
+            decision = _run_with_timeout(
+                lambda: evaluate_purpose(
+                    prompt_text,
+                    allowed_purpose,
+                    embedding_fn=(
+                        (lambda _t: embedding_override)
+                        if embedding_override is not None
+                        else get_embedding
+                    ),
+                ),
+                INTERNAL_GATE_TIMEOUT_SECONDS,
+            )
+            gate_timings["purpose_guard"]["ms"] = round((time.perf_counter_ns() - gate_start) / 1_000_000, 2)
+            if not decision.allowed:
+                if enforcement_mode == "shadow":
+                    would_have_blocked = True
+                    shadow_reason = shadow_reason or f"WOULD_BLOCK_403: {decision.reason}"
+                    gate_timings["purpose_guard"]["result"] = "WOULD BLOCK"
+                else:
+                    gate_timings["purpose_guard"]["result"] = "BLOCK 403"
+                    return (
+                        _emit_block(
+                            decision.reason,
+                            decision.reason,
+                            status_code=403,
+                            err_type="permission_error",
+                            code="off_scope_purpose",
+                        ),
+                        body.model,
+                        False,
+                        0.0,
+                        False,
+                        _build_meta(False),
+                    )
+        else:
+            gate_timings["purpose_guard"]["ms"] = round((time.perf_counter_ns() - gate_start) / 1_000_000, 2)
+
+        active_gate = "loop_cap"
+        gate_start = time.perf_counter_ns()
+        if breaker_enabled and _loop_cache.record_and_is_repeat_block(run_id, agent_id, prompt_text):
+            if enforcement_mode == "shadow":
+                would_have_blocked = True
+                shadow_reason = shadow_reason or "WOULD_BLOCK_429: 100% loop match (fast-path cache)"
+                gate_timings["loop_cap"] = {
+                    "ms": round((time.perf_counter_ns() - gate_start) / 1_000_000, 2),
+                    "result": "WOULD BLOCK",
+                }
+            else:
+                gate_timings["loop_cap"] = {
+                    "ms": round((time.perf_counter_ns() - gate_start) / 1_000_000, 2),
+                    "result": "BLOCK 429",
+                }
+                trip_circuit_policy(agent_id, run_id=run_id)
+                return (
+                    _emit_block(
+                        "100% loop match (fast-path cache)",
+                        "BurnBrake Circuit Breaker: Runaway loop halted via fast-path cache.",
+                        code="loop_detected",
+                    ),
+                    body.model,
+                    False,
+                    0.0,
+                    breaker_enabled,
+                    _build_meta(breaker_enabled),
+                )
+
+        active_gate = "routing"
+        route_start = time.perf_counter_ns()
+        downgraded = (
+            bool(policy.get("auto_downgrade"))
+            and not _is_cheap_model(body.model)
+            and _is_low_complexity_prompt(prompt_text, body)
         )
+        effective_model = (
+            _downgraded_model_for_key(body.model, caller_api_key)
+            if downgraded
+            else body.model
+        )
+        gate_timings["routing"] = {
+            "ms": round((time.perf_counter_ns() - route_start) / 1_000_000, 2),
+            "result": "DOWNGRADED" if downgraded else "PASS",
+        }
 
-    downgraded = (
-        bool(policy.get("auto_downgrade"))
-        and not _is_cheap_model(body.model)
-        and _is_low_complexity_prompt(prompt_text, body)
-    )
-    effective_model = (
-        _downgraded_model_for_key(body.model, caller_api_key)
-        if downgraded
-        else body.model
-    )
-    reserved_cost = compute_simulated_cost(effective_model, est_tokens_in, body.max_tokens or 256)
-    budget_limit = float(policy.get("budget_limit_usd", 1.0))
-    rate_limit_rpm = int(policy.get("rate_limit_rpm", 30))
+        active_gate = "loop_cap"
+        reserved_cost = compute_simulated_cost(effective_model, est_tokens_in, body.max_tokens or 256)
+        budget_limit = float(policy.get("budget_limit_usd", 1.0))
+        rate_limit_rpm = int(policy.get("rate_limit_rpm", 30))
 
-    rejection = _reservations.try_reserve(
-        agent_id=agent_id,
-        current_db_spend=get_agent_spend(agent_id),
-        budget_limit=budget_limit,
-        current_db_rpm=count_calls_last_minute(agent_id, reference_timestamp=timestamp),
-        rate_limit_rpm=rate_limit_rpm,
-        reserved_cost=reserved_cost,
-    )
-    if rejection is not None:
-        reason = "BUDGET CAPPED" if "budget" in rejection.lower() else "RATE LIMITED (RPM)"
-        code = "budget_exceeded" if "budget" in rejection.lower() else "rate_limit_exceeded"
-        return _emit_block(reason, rejection, code=code), body.model, False, 0.0, breaker_enabled
+        db_spend = _run_with_timeout(lambda: get_agent_spend(agent_id), INTERNAL_GATE_TIMEOUT_SECONDS)
+        db_rpm = _run_with_timeout(
+            lambda: count_calls_last_minute(agent_id, reference_timestamp=timestamp),
+            INTERNAL_GATE_TIMEOUT_SECONDS,
+        )
+        rejection = _reservations.try_reserve(
+            agent_id=agent_id,
+            current_db_spend=db_spend,
+            budget_limit=budget_limit,
+            current_db_rpm=db_rpm,
+            rate_limit_rpm=rate_limit_rpm,
+            reserved_cost=reserved_cost,
+        )
+        gate_timings["loop_cap"]["ms"] = round((time.perf_counter_ns() - gate_start) / 1_000_000, 2)
+        if rejection is not None:
+            reason = "BUDGET CAPPED" if "budget" in rejection.lower() else "RATE LIMITED (RPM)"
+            code = "budget_exceeded" if "budget" in rejection.lower() else "rate_limit_exceeded"
+            if enforcement_mode == "shadow":
+                would_have_blocked = True
+                shadow_reason = shadow_reason or f"WOULD_BLOCK_429: {reason}"
+                gate_timings["loop_cap"]["result"] = "WOULD BLOCK"
+                if reserved_cost > 0:
+                    _reservations.release(agent_id, reserved_cost)
+                    reserved_cost = 0.0
+            else:
+                gate_timings["loop_cap"]["result"] = "BLOCK 429"
+                return _emit_block(reason, rejection, code=code), body.model, False, 0.0, breaker_enabled, _build_meta(breaker_enabled)
 
-    return None, effective_model, downgraded, reserved_cost, breaker_enabled
+        return None, effective_model, downgraded, reserved_cost, breaker_enabled, _build_meta(breaker_enabled)
+    except Exception as exc:
+        elapsed_ms = round((time.perf_counter_ns() - gate_start) / 1_000_000, 2)
+        logger.warning("Internal gate %s failed/timed out for %s (fail_mode=%s): %s", active_gate, agent_id, fail_mode, exc)
+        if fail_mode == "closed":
+            gate_timings[active_gate] = {"ms": elapsed_ms, "result": "FAIL CLOSED 503"}
+            return (
+                _emit_block(
+                    f"FAIL_CLOSED_503: {exc}",
+                    f"BurnBrake proxy fail-closed: internal check timed out or failed ({exc})",
+                    status_code=503,
+                    err_type="server_error",
+                    code="proxy_fail_closed",
+                ),
+                body.model,
+                False,
+                0.0,
+                False,
+                _build_meta(False),
+            )
+        gate_timings[active_gate] = {"ms": elapsed_ms, "result": "FAIL OPEN"}
+        fail_open_reason = f"FAIL_OPEN_BYPASS: {exc}"
+        return None, body.model, False, 0.0, False, _build_meta(False)
 
 
 async def evaluate_policy_and_dispatch(
@@ -600,6 +758,7 @@ async def evaluate_policy_and_dispatch(
     ] = None,
     embedding_override: Optional[list[float]] = None,
     caller_api_key: Optional[str] = None,
+    vault_ms: float = 0.0,
 ) -> tuple[int, dict[str, Any], dict[str, Any]]:
     """
     Core gateway policy evaluator with pre-dispatch reservation and post-dispatch settlement.
@@ -611,7 +770,7 @@ async def evaluate_policy_and_dispatch(
     event_ts = timestamp or datetime.now(timezone.utc).isoformat()
     guardrails_on = get_workbench_mode()
 
-    blocked, effective_model, downgraded, reserved_cost, breaker_enabled = _run_pre_dispatch_gates(
+    blocked, effective_model, downgraded, reserved_cost, breaker_enabled, gate_meta = _run_pre_dispatch_gates(
         body=body,
         agent_id=agent_id,
         task_id=task_id,
@@ -625,6 +784,7 @@ async def evaluate_policy_and_dispatch(
         event_ts=event_ts,
         background_tasks=background_tasks,
         embedding_override=embedding_override,
+        vault_ms=vault_ms,
     )
     if blocked is not None:
         return blocked
@@ -733,6 +893,9 @@ async def evaluate_policy_and_dispatch(
             breaker_enabled=breaker_enabled,
             timestamp=timestamp,
             embedding_override=embedding_override,
+            would_have_blocked=gate_meta["would_have_blocked"],
+            block_reason=gate_meta["reason"],
+            gate_timings=gate_meta["gate_timings"],
         )
     else:
         _log_and_check_circuit(
@@ -754,16 +917,27 @@ async def evaluate_policy_and_dispatch(
             breaker_enabled=breaker_enabled,
             timestamp=timestamp,
             embedding_override=embedding_override,
+            would_have_blocked=gate_meta["would_have_blocked"],
+            block_reason=gate_meta["reason"],
+            gate_timings=gate_meta["gate_timings"],
         )
 
     event_type = "downgraded" if downgraded else "call"
     status_label = "downgraded" if downgraded else "allowed"
     reason_text = (
-        f"Auto-downgraded {body.model} -> {effective_model}"
-        if downgraded
-        else ("Guardrails OFF (raw bleed)" if not guardrails_on else "Passed gateway policy")
+        gate_meta["reason"]
+        if gate_meta["reason"]
+        else (
+            f"Auto-downgraded {body.model} -> {effective_model}"
+            if downgraded
+            else ("Guardrails OFF (raw bleed)" if not guardrails_on else "Passed gateway policy")
+        )
     )
-    log_prefix = "DOWNGRADED" if downgraded else ("RAW BLEED" if not guardrails_on else "ALLOWED")
+    log_prefix = (
+        "SHADOW WOULD_BLOCK"
+        if gate_meta["would_have_blocked"]
+        else ("DOWNGRADED" if downgraded else ("RAW BLEED" if not guardrails_on else "ALLOWED"))
+    )
     broker.publish(
         {
             "type": event_type,
@@ -776,6 +950,8 @@ async def evaluate_policy_and_dispatch(
             "saved_usd": round(saved_usd, 6),
             "status": status_label,
             "reason": reason_text,
+            "enforcement_mode": gate_meta["enforcement_mode"],
+            "would_have_blocked": gate_meta["would_have_blocked"],
             "log_line": f"{log_prefix} — {agent_id} ({effective_model}) | ${cost_usd:.4f} (unprotected ${unprotected_cost_usd:.4f})",
             "workbench_enabled": guardrails_on,
         }
@@ -802,6 +978,10 @@ async def evaluate_policy_and_dispatch(
                 "downgraded": downgraded,
                 "fallback_triggered": fallback_triggered,
                 "workbench_enabled": guardrails_on,
+                "enforcement_mode": gate_meta["enforcement_mode"],
+                "fail_mode": gate_meta["fail_mode"],
+                "would_have_blocked": gate_meta["would_have_blocked"],
+                "gate_timings": gate_meta["gate_timings"],
             },
         },
         {"outcome": status_label},
@@ -815,6 +995,7 @@ async def _stream_completion(
     run_id: str,
     caller_api_key: Optional[str],
     background_tasks: BackgroundTasks,
+    vault_ms: float = 0.0,
 ):
     """Handle stream=True OpenAI SSE passthrough while enforcing all pre-dispatch gates."""
     prompt_text = _extract_prompt_text(body.messages)
@@ -823,7 +1004,7 @@ async def _stream_completion(
     guardrails_on = get_workbench_mode()
     event_ts = datetime.now(timezone.utc).isoformat()
 
-    blocked, effective_model, downgraded, reserved_cost, breaker_enabled = _run_pre_dispatch_gates(
+    blocked, effective_model, downgraded, reserved_cost, breaker_enabled, gate_meta = _run_pre_dispatch_gates(
         body=body,
         agent_id=agent_id,
         task_id=task_id,
@@ -836,6 +1017,7 @@ async def _stream_completion(
         timestamp=None,
         event_ts=event_ts,
         background_tasks=background_tasks,
+        vault_ms=vault_ms,
     )
     if blocked is not None:
         status_code, payload, _ = blocked
@@ -904,6 +1086,9 @@ async def _stream_completion(
                     latency_ms=latency_ms,
                     breaker_enabled=breaker_enabled,
                     timestamp=None,
+                    would_have_blocked=gate_meta["would_have_blocked"],
+                    block_reason=gate_meta["reason"],
+                    gate_timings=gate_meta["gate_timings"],
                 )
                 broker.publish(
                     {
@@ -916,7 +1101,9 @@ async def _stream_completion(
                         "unprotected_cost_usd": round(unprotected_cost, 6),
                         "saved_usd": round(saved_usd, 6),
                         "status": "downgraded" if downgraded else "allowed",
-                        "reason": f"Streamed via {served_model}",
+                        "reason": gate_meta["reason"] or f"Streamed via {served_model}",
+                        "enforcement_mode": gate_meta["enforcement_mode"],
+                        "would_have_blocked": gate_meta["would_have_blocked"],
                         "log_line": f"STREAM — {agent_id} ({effective_model}) | ${cost_usd:.4f}",
                         "workbench_enabled": guardrails_on,
                     }
@@ -941,6 +1128,7 @@ async def proxy_chat_completions(
     run_id = (x_run_id or "live").strip() or "live"
     caller_api_key = _extract_caller_api_key(authorization)
 
+    vault_start = time.perf_counter_ns()
     if caller_api_key and caller_api_key.startswith("bb_live_"):
         from vault import authenticate_virtual_key
 
@@ -965,6 +1153,7 @@ async def proxy_chat_completions(
                 code="missing_api_key",
             ),
         )
+    vault_ms = round((time.perf_counter_ns() - vault_start) / 1_000_000, 2)
 
     if body.stream:
         return await _stream_completion(
@@ -974,6 +1163,7 @@ async def proxy_chat_completions(
             run_id=run_id,
             caller_api_key=caller_api_key,
             background_tasks=background_tasks,
+            vault_ms=vault_ms,
         )
 
     status_code, payload, _ = await evaluate_policy_and_dispatch(
@@ -985,6 +1175,7 @@ async def proxy_chat_completions(
         latency_override_ms=x_demo_latency_ms,
         background_tasks=background_tasks,
         caller_api_key=caller_api_key,
+        vault_ms=vault_ms,
     )
     if status_code != 200:
         return JSONResponse(status_code=status_code, content=payload)

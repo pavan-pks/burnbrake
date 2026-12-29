@@ -8,7 +8,7 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import type { AgentPolicy, AnalyticsResponse, CallRecord } from "../lib/api";
+import { PROXY_BASE_URL, type AgentPolicy, type AnalyticsResponse, type CallRecord } from "../lib/api";
 import { IconDownload, IconInspect } from "./Icons";
 
 interface CallTracePanelProps {
@@ -64,6 +64,20 @@ export function CallTracePanel({ calls, analytics, agents }: CallTracePanelProps
   const [agentFilter, setAgentFilter] = useState<string>("all");
   const [search, setSearch] = useState<string>("");
   const [selectedCall, setSelectedCall] = useState<CallRecord | null>(null);
+  const [curlCopied, setCurlCopied] = useState(false);
+
+  const handleCopyCurl = async (c: CallRecord) => {
+    const model = c.requested_model || c.model || "gpt-4o";
+    const escapedPrompt = (c.prompt || "Hello").replace(/'/g, "'\\''");
+    const cmd = `curl -X POST ${PROXY_BASE_URL}/chat/completions \\\n  -H "Content-Type: application/json" \\\n  -H "Authorization: Bearer $BURNBRAKE_VIRTUAL_KEY" \\\n  -d '{"model":"${model}","messages":[{"role":"user","content":"${escapedPrompt}"}]}'`;
+    try {
+      await navigator.clipboard.writeText(cmd);
+      setCurlCopied(true);
+      setTimeout(() => setCurlCopied(false), 2000);
+    } catch {
+      // ignore clipboard errors in headless environments
+    }
+  };
 
   const agentOptions = useMemo(() => {
     const ids = new Set<string>();
@@ -442,6 +456,18 @@ export function CallTracePanel({ calls, analytics, agents }: CallTracePanelProps
                           <span className="pill pill-coral" title={c.block_reason}>
                             {is403 ? "Blocked (403)" : "Blocked (429)"}
                           </span>
+                        ) : c.would_have_blocked ? (
+                          <span
+                            className="pill mono"
+                            title={c.block_reason}
+                            style={{
+                              background: "rgba(251, 191, 36, 0.14)",
+                              borderColor: "var(--neon-amber)",
+                              color: "var(--neon-amber)",
+                            }}
+                          >
+                            WOULD BLOCK
+                          </span>
                         ) : (
                           <span className="pill pill-lime numeric mono">
                             Allowed ({c.tokens_in}/{c.tokens_out} tok)
@@ -518,9 +544,18 @@ export function CallTracePanel({ calls, analytics, agents }: CallTracePanelProps
                   Call #{selectedCall.id} ({selectedCall.agent_id})
                 </h3>
               </div>
-              <button type="button" className="btn btn-sm" onClick={() => setSelectedCall(null)}>
-                Close
-              </button>
+              <div className="row" style={{ gap: 8 }}>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => void handleCopyCurl(selectedCall)}
+                >
+                  {curlCopied ? "Copied cURL" : "Copy as cURL"}
+                </button>
+                <button type="button" className="btn btn-sm" onClick={() => setSelectedCall(null)}>
+                  Close
+                </button>
+              </div>
             </div>
 
             <div className="grid-2" style={{ gap: "10px" }}>
@@ -562,16 +597,100 @@ export function CallTracePanel({ calls, analytics, agents }: CallTracePanelProps
               </div>
             </div>
 
-            {selectedCall.is_blocked && (
+            {selectedCall.gate_timings && (
+              <div className="stack" style={{ gap: 8 }}>
+                <div className="metric-label">Pre-dispatch gate waterfall</div>
+                <div
+                  style={{
+                    border: "1px solid var(--border)",
+                    borderRadius: "var(--radius-sm)",
+                    padding: "10px 12px",
+                    background: "var(--bg-elevated)",
+                    display: "grid",
+                    gap: 8,
+                  }}
+                >
+                  {(() => {
+                    const labels: Array<[string, string]> = [
+                      ["vault", "01 Vault Auth"],
+                      ["kill_switch", "02 Kill Switch"],
+                      ["purpose_guard", "03 Purpose Guard"],
+                      ["loop_cap", "04 Loop & Cap"],
+                      ["routing", "05 Fast-Path Downgrade"],
+                    ];
+                    const timings = selectedCall.gate_timings!;
+                    const maxMs = Math.max(
+                      1,
+                      ...labels.map(([k]) => Number(timings[k]?.ms ?? 0)),
+                    );
+                    return labels.map(([key, label]) => {
+                      const g = timings[key] ?? { ms: 0, result: "PASS" };
+                      const res = String(g.result || "PASS");
+                      const barColor = res.includes("BLOCK 403") || res.includes("BLOCK 429") || res.includes("CLOSED")
+                        ? "var(--neon-coral)"
+                        : res.includes("WOULD") || res.includes("OPEN") || res.includes("DOWNGRADED")
+                          ? "var(--neon-amber)"
+                          : "var(--neon-lime)";
+                      const pct = Math.max(0.06, Math.min(1, Number(g.ms ?? 0) / maxMs));
+                      return (
+                        <div key={key} style={{ display: "grid", gap: 3 }}>
+                          <div className="row-between" style={{ fontSize: "0.76rem" }}>
+                            <span className="mono">{label}</span>
+                            <span className="mono numeric" style={{ color: barColor }}>
+                              {Number(g.ms ?? 0).toFixed(2)} ms · {res}
+                            </span>
+                          </div>
+                          <div
+                            style={{
+                              height: 5,
+                              borderRadius: 999,
+                              background: "var(--surface)",
+                              overflow: "hidden",
+                            }}
+                          >
+                            <div
+                              style={{
+                                width: "100%",
+                                height: "100%",
+                                transform: `scaleX(${pct})`,
+                                transformOrigin: "left",
+                                background: barColor,
+                              }}
+                            />
+                          </div>
+                        </div>
+                      );
+                    });
+                  })()}
+                </div>
+              </div>
+            )}
+
+            {(selectedCall.is_blocked || selectedCall.would_have_blocked || selectedCall.block_reason) && (
               <div
                 style={{
                   padding: "12px",
                   borderRadius: "8px",
-                  background: "var(--neon-coral-soft)",
-                  border: "1px solid var(--border-coral)",
+                  background: selectedCall.would_have_blocked
+                    ? "rgba(251, 191, 36, 0.12)"
+                    : "var(--neon-coral-soft)",
+                  border: `1px solid ${
+                    selectedCall.would_have_blocked
+                      ? "var(--neon-amber)"
+                      : "var(--border-coral)"
+                  }`,
                 }}
               >
-                <div className="metric-label" style={{ color: "var(--neon-coral)" }}>Block Reason</div>
+                <div
+                  className="metric-label"
+                  style={{
+                    color: selectedCall.would_have_blocked
+                      ? "var(--neon-amber)"
+                      : "var(--neon-coral)",
+                  }}
+                >
+                  {selectedCall.would_have_blocked ? "Shadow Decision" : "Block Reason"}
+                </div>
                 <div className="mono" style={{ fontSize: "0.85rem", marginTop: "4px" }}>
                   {selectedCall.block_reason || "Blocked by BurnBrake guardrail"}
                 </div>

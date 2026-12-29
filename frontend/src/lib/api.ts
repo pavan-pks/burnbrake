@@ -37,6 +37,8 @@ export type AgentPolicy = {
   circuit_tripped: boolean;
   auto_downgrade: boolean;
   allowed_purpose: string;
+  enforcement_mode?: "enforce" | "shadow";
+  fail_mode?: "open" | "closed";
   spend_usd: number;
   calls_count?: number;
   blocked_calls?: number;
@@ -74,6 +76,8 @@ export type CallRecord = {
   saved_usd: number;
   is_blocked: boolean;
   block_reason?: string;
+  would_have_blocked?: boolean;
+  gate_timings?: Record<string, { ms: number; result: string }> | null;
   latency_ms: number;
   timestamp: string;
 };
@@ -263,6 +267,8 @@ export async function savePolicy(
     breaker_enabled: boolean;
     auto_downgrade: boolean;
     allowed_purpose: string;
+    enforcement_mode?: "enforce" | "shadow";
+    fail_mode?: "open" | "closed";
   },
 ): Promise<AgentPolicy> {
   return apiRequest(`/api/policies/${encodeURIComponent(agentId)}`, {

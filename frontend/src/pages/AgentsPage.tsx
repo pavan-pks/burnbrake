@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import MetricCard from "@/components/MetricCard";
 import SectionCard from "@/components/SectionCard";
@@ -8,23 +8,39 @@ import {
   createCredential,
   getAgents,
   getAnalytics,
+  getCalls,
   issueVirtualKey,
   listCredentials,
   resetPolicy,
   savePolicy,
   type AgentPolicy,
   type AnalyticsResponse,
+  type CallRecord,
   type UpstreamCredential,
 } from "@/lib/api";
 
+type TimeRange = "1h" | "24h" | "7d";
+const RANGE_HOURS: Record<TimeRange, number> = { "1h": 1, "24h": 24, "7d": 168 };
+
 function usd(v: number, digits = 4): string {
   return `$${Number.isFinite(v) ? v.toFixed(digits) : "0.0000"}`;
+}
+
+function agentRiskRank(a: AgentPolicy): number {
+  if (a.circuit_tripped) return 0;
+  if (a.is_paused) return 1;
+  const cap = Number(a.budget_limit_usd ?? 0);
+  const spend = Number(a.spend_usd ?? 0);
+  if (cap > 0 && spend / cap >= 0.8) return 2;
+  return 3;
 }
 
 export default function AgentsPage() {
   const navigate = useNavigate();
 
   const [agents, setAgents] = useState<AgentPolicy[]>([]);
+  const [calls, setCalls] = useState<CallRecord[]>([]);
+  const [timeRange, setTimeRange] = useState<TimeRange>("24h");
   const [analytics, setAnalytics] = useState<AnalyticsResponse | null>(null);
   const [credentials, setCredentials] = useState<UpstreamCredential[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -57,6 +73,7 @@ export default function AgentsPage() {
       getAgents(),
       getAnalytics(),
       listCredentials(),
+      getCalls(200),
     ]);
 
     if (results[0].status === "fulfilled") setAgents(results[0].value);
@@ -70,6 +87,7 @@ export default function AgentsPage() {
         setCredMode("new");
       }
     }
+    if (results[3].status === "fulfilled") setCalls(results[3].value);
 
     const firstRejected = results.find(
       (r): r is PromiseRejectedResult => r.status === "rejected",
@@ -225,7 +243,49 @@ export default function AgentsPage() {
   };
 
   const activeCount = agents.filter((a) => !a.is_paused && !a.circuit_tripped).length;
-  const summary = analytics?.summary;
+
+  const filteredCalls = useMemo(() => {
+    const cutoff = Date.now() - RANGE_HOURS[timeRange] * 3600_000;
+    return calls.filter((c) => {
+      if (!c.timestamp) return true;
+      const ms = Date.parse(c.timestamp);
+      return Number.isNaN(ms) || ms >= cutoff;
+    });
+  }, [calls, timeRange]);
+
+  const fleetStats = useMemo(() => {
+    if (calls.length === 0) {
+      const s = analytics?.summary;
+      return {
+        spend: s?.total_spend_usd ?? 0,
+        unprotected: s?.total_unprotected_usd ?? 0,
+        saved: s?.total_saved_usd ?? 0,
+        rate: s?.savings_rate_pct ?? 0,
+      };
+    }
+    let spend = 0;
+    let unprotected = 0;
+    let saved = 0;
+    for (const c of filteredCalls) {
+      spend += Number(c.cost_usd ?? 0);
+      unprotected += Number(c.unprotected_cost_usd ?? 0);
+      saved += Number(c.saved_usd ?? 0);
+    }
+    return {
+      spend,
+      unprotected,
+      saved,
+      rate: unprotected > 0 ? (saved / unprotected) * 100 : 0,
+    };
+  }, [calls.length, filteredCalls, analytics]);
+
+  const sortedAgents = useMemo(() => {
+    return [...agents].sort((a, b) => {
+      const rankDiff = agentRiskRank(a) - agentRiskRank(b);
+      if (rankDiff !== 0) return rankDiff;
+      return Number(b.spend_usd ?? 0) - Number(a.spend_usd ?? 0);
+    });
+  }, [agents]);
 
   return (
     <>
@@ -236,10 +296,24 @@ export default function AgentsPage() {
             Manage each AI agent, configure spend and purpose rules, and inspect live traffic.
           </p>
         </div>
-        <button type="button" className="btn btn-cyan" onClick={openWizard}>
-          <IconPower size={15} />
-          <span>+ New Agent</span>
-        </button>
+        <div className="row">
+          <div className="row" role="group" aria-label="Time range" style={{ gap: 4 }}>
+            {(["1h", "24h", "7d"] as const).map((r) => (
+              <button
+                key={r}
+                type="button"
+                className={`btn btn-sm${timeRange === r ? " btn-cyan" : ""}`}
+                onClick={() => setTimeRange(r)}
+              >
+                {r}
+              </button>
+            ))}
+          </div>
+          <button type="button" className="btn btn-cyan" onClick={openWizard}>
+            <IconPower size={15} />
+            <span>+ New Agent</span>
+          </button>
+        </div>
       </header>
 
       {error && (
@@ -262,15 +336,15 @@ export default function AgentsPage() {
           accent="cyan"
         />
         <MetricCard
-          label="Total Spend"
-          value={usd(summary?.total_spend_usd ?? 0)}
-          sub={`Without BurnBrake: ${usd(summary?.total_unprotected_usd ?? 0)}`}
+          label={`Total Spend (${timeRange})`}
+          value={usd(fleetStats.spend)}
+          sub={`Without BurnBrake: ${usd(fleetStats.unprotected)}`}
           accent="coral"
         />
         <MetricCard
-          label="Estimated Savings"
-          value={usd(summary?.total_saved_usd ?? 0)}
-          sub={`${(summary?.savings_rate_pct ?? 0).toFixed(1)}% saved`}
+          label={`Estimated Savings (${timeRange})`}
+          value={usd(fleetStats.saved)}
+          sub={`${fleetStats.rate.toFixed(1)}% saved`}
           accent="lime"
         />
       </section>
@@ -278,7 +352,7 @@ export default function AgentsPage() {
       {/* Agents List / Table */}
       <SectionCard
         title="Your agents"
-        subtitle="Click any agent to open its interactive policy pipeline and live logs."
+        subtitle="Sorted by risk (Tripped → Paused → High Utilization → Active). Click any agent to inspect."
       >
         <div className="table-wrap">
           <table>
@@ -292,14 +366,14 @@ export default function AgentsPage() {
               </tr>
             </thead>
             <tbody>
-              {agents.length === 0 ? (
+              {sortedAgents.length === 0 ? (
                 <tr>
                   <td colSpan={5} className="muted">
                     No agents configured yet. Click "+ New Agent" to connect your first agent.
                   </td>
                 </tr>
               ) : (
-                agents.map((a) => {
+                sortedAgents.map((a) => {
                   const spend = Number(a.spend_usd ?? 0);
                   const cap = Number(a.budget_limit_usd ?? 0);
                   const pct = cap > 0 ? Math.min(100, (spend / cap) * 100) : 0;
@@ -321,13 +395,27 @@ export default function AgentsPage() {
                         </Link>
                       </td>
                       <td>
-                        <span
-                          className={`pill ${
-                            a.is_paused || a.circuit_tripped ? "pill-coral" : "pill-lime"
-                          }`}
-                        >
-                          {statusLabel}
-                        </span>
+                        <div className="row" style={{ gap: 6 }}>
+                          <span
+                            className={`pill ${
+                              a.is_paused || a.circuit_tripped ? "pill-coral" : "pill-lime"
+                            }`}
+                          >
+                            {statusLabel}
+                          </span>
+                          {a.enforcement_mode === "shadow" && (
+                            <span
+                              className="pill mono"
+                              style={{
+                                background: "rgba(251, 191, 36, 0.14)",
+                                borderColor: "var(--neon-amber)",
+                                color: "var(--neon-amber)",
+                              }}
+                            >
+                              SHADOW
+                            </span>
+                          )}
+                        </div>
                       </td>
                       <td style={{ minWidth: 190 }}>
                         <div className="stack" style={{ gap: 5 }}>
