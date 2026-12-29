@@ -199,11 +199,13 @@ export default function PolicyFlowCanvas({
     const items: Array<{
       id: string;
       x: number;
+      y: number;
       data: PolicyNodeData;
     }> = [
       {
         id: "agent-source",
         x: 0,
+        y: 16,
         data: {
           idKey: "agent-source",
           title: "Your Agent",
@@ -217,7 +219,8 @@ export default function PolicyFlowCanvas({
       },
       {
         id: "kill-switch",
-        x: 240,
+        x: 230,
+        y: 16,
         data: {
           idKey: "kill-switch",
           title: "Kill Switch",
@@ -235,7 +238,8 @@ export default function PolicyFlowCanvas({
       },
       {
         id: "purpose-guard",
-        x: 480,
+        x: 460,
+        y: 16,
         data: {
           idKey: "purpose-guard",
           title: "Purpose Guard (403)",
@@ -247,7 +251,8 @@ export default function PolicyFlowCanvas({
       },
       {
         id: "loop-breaker",
-        x: 720,
+        x: 690,
+        y: 16,
         data: {
           idKey: "loop-breaker",
           title: "Loop Breaker (429)",
@@ -259,7 +264,8 @@ export default function PolicyFlowCanvas({
       },
       {
         id: "budget-cap",
-        x: 960,
+        x: 115,
+        y: 150,
         data: {
           idKey: "budget-cap",
           title: "Budget & RPM Cap",
@@ -272,7 +278,8 @@ export default function PolicyFlowCanvas({
       },
       {
         id: "auto-downgrade",
-        x: 1200,
+        x: 345,
+        y: 150,
         data: {
           idKey: "auto-downgrade",
           title: "Fast-Path Downgrade",
@@ -284,7 +291,8 @@ export default function PolicyFlowCanvas({
       },
       {
         id: "llm-provider",
-        x: 1440,
+        x: 575,
+        y: 150,
         data: {
           idKey: "llm-provider",
           title: "LLM Provider",
@@ -303,7 +311,7 @@ export default function PolicyFlowCanvas({
     return items.map((item) => ({
       id: item.id,
       type: "policyNode",
-      position: { x: item.x, y: 80 },
+      position: { x: item.x, y: item.y },
       data: item.data,
       draggable: false,
     }));
@@ -413,7 +421,7 @@ resp = client.chat.completions.create(
           edges={edges}
           nodeTypes={NODE_TYPES}
           fitView
-          fitViewOptions={{ padding: 0.2 }}
+          fitViewOptions={{ padding: 0.14, maxZoom: 1 }}
           onNodeClick={(_evt, node) => {
             setDrawerError(null);
             setSelectedNodeId(node.id);
@@ -654,8 +662,8 @@ resp = client.chat.completions.create(
                   <input
                     id="node-budget-cap"
                     type="number"
-                    step="0.5"
-                    min="0.05"
+                    step="0.01"
+                    min="0.01"
                     className="input mono"
                     value={budgetDraft}
                     onChange={(e) => setBudgetDraft(e.target.value)}

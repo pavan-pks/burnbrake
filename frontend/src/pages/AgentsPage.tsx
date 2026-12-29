@@ -643,8 +643,8 @@ export default function AgentsPage() {
                     <input
                       id="wizard-budget"
                       type="number"
-                      step="0.5"
-                      min="0.05"
+                      step="0.01"
+                      min="0.01"
                       className="input mono"
                       value={budgetCap}
                       onChange={(e) => setBudgetCap(e.target.value)}

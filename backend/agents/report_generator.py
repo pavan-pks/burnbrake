@@ -79,14 +79,30 @@ def report_generator_node(state: BurnBrakeState) -> dict[str, Any]:
             "4. Compounding History Growth Risk (explicitly note how a 30-step loop costs ~9x more than a 10-step loop)\n"
             "5. Recommended Policy Fixes (Circuit Breaker + Auto-Downgrade)\n"
         )
-        response = litellm.completion(
-            model=select_audit_model(),
-            messages=[{"role": "user", "content": prompt}],
-            num_retries=0,
-            timeout=10,
-        )
-        markdown = (response.choices[0].message.content or "").strip()
+        primary_model = select_audit_model()
+        candidates = [primary_model]
+        if primary_model.startswith("groq/"):
+            candidates.append("groq/llama-3.3-70b-versatile")
+
+        last_exc: Exception | None = None
+        for model_name in candidates:
+            try:
+                response = litellm.completion(
+                    model=model_name,
+                    messages=[{"role": "user", "content": prompt}],
+                    num_retries=0,
+                    timeout=10,
+                )
+                markdown = (response.choices[0].message.content or "").strip()
+                if markdown:
+                    last_exc = None
+                    break
+            except Exception as candidate_exc:
+                last_exc = candidate_exc
+
         if not markdown:
+            if last_exc is not None:
+                llm_error = str(last_exc)
             markdown = _deterministic_fallback_markdown(
                 state.agent_id, redundancy, router, grand_total
             )
