@@ -492,8 +492,19 @@ def api_create_virtual_key(body: VirtualKeyCreateRequest):
 
 
 @app.delete("/api/keys/{key_id}", dependencies=[Depends(require_operator_key)])
-def api_revoke_virtual_key(key_id: int):
-    from vault import revoke_virtual_key
+def api_revoke_virtual_key(key_id: int, permanent: bool = False):
+    from vault import delete_virtual_key_permanently, revoke_virtual_key
+
+    if permanent:
+        outcome = delete_virtual_key_permanently(key_id)
+        if outcome == "not_found":
+            raise HTTPException(status_code=404, detail="Virtual key not found")
+        if outcome == "active":
+            raise HTTPException(
+                status_code=400,
+                detail="Only revoked virtual keys can be deleted permanently",
+            )
+        return {"status": "deleted", "id": key_id}
 
     if not revoke_virtual_key(key_id):
         raise HTTPException(status_code=404, detail="Virtual key not found")

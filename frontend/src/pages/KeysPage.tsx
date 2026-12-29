@@ -26,6 +26,10 @@ export default function KeysPage() {
   const [issueAgentId, setIssueAgentId] = useState("");
   const [issueCredId, setIssueCredId] = useState<number | "">("");
   const [issuedSecret, setIssuedSecret] = useState<string | null>(null);
+  const [issuedForAgent, setIssuedForAgent] = useState<string>("");
+  const [copiedSecret, setCopiedSecret] = useState(false);
+  const [showRevoked, setShowRevoked] = useState(false);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -106,6 +110,8 @@ export default function KeysPage() {
         label: `${issueAgentId.trim()} key`,
       });
       setIssuedSecret(created.key);
+      setIssuedForAgent(issueAgentId.trim());
+      setCopiedSecret(false);
       setNotice(`Issued virtual key for ${issueAgentId.trim()}.`);
       await refresh();
     } catch (err) {
@@ -129,14 +135,55 @@ export default function KeysPage() {
     }
   };
 
+  const onRotate = async (k: VirtualKey) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await revokeVirtualKey(k.id);
+      const rotated = await issueVirtualKey({
+        agent_id: k.agent_id,
+        credential_id: k.credential_id,
+        label: k.label || `${k.agent_id} key`,
+      });
+      setIssuedSecret(rotated.key);
+      setIssuedForAgent(k.agent_id);
+      setCopiedSecret(false);
+      setNotice(`Rotated virtual key for ${k.agent_id} (previous key revoked).`);
+      await refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to rotate key");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const onDeletePermanently = async (id: number) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await revokeVirtualKey(id, true);
+      setConfirmDeleteId(null);
+      setNotice("Revoked virtual key deleted permanently.");
+      await refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to delete key");
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const copySecret = async (text: string) => {
     try {
       await navigator.clipboard.writeText(text);
+      setCopiedSecret(true);
       setNotice("Copied virtual key.");
     } catch {
       setError("Could not copy virtual key.");
     }
   };
+
+  const visibleKeys = showRevoked ? keys : keys.filter((k) => !k.revoked);
+  const revokedCount = keys.filter((k) => k.revoked).length;
 
   return (
     <>
@@ -235,7 +282,22 @@ export default function KeysPage() {
       </section>
 
       {/* 2. Issued Virtual Keys */}
-      <SectionCard title="Issued virtual keys">
+      <SectionCard
+        title="Issued virtual keys"
+        right={
+          <label className="row" style={{ fontSize: "0.82rem", cursor: "pointer" }}>
+            <input
+              type="checkbox"
+              checked={showRevoked}
+              onChange={(e) => {
+                setShowRevoked(e.target.checked);
+                setConfirmDeleteId(null);
+              }}
+            />
+            <span>Show revoked ({revokedCount})</span>
+          </label>
+        }
+      >
         <form
           onSubmit={(e) => void onIssueKey(e)}
           className="row"
@@ -296,20 +358,41 @@ export default function KeysPage() {
         </form>
 
         {issuedSecret && (
-          <div className="stack" style={{ marginBottom: 14, gap: 6 }}>
-            <span style={{ fontSize: "0.8rem", color: "var(--neon-lime)" }}>
-              Copy once — shown only now:
-            </span>
+          <div
+            role="status"
+            className="stack"
+            style={{
+              marginBottom: 14,
+              gap: 6,
+              padding: "12px 14px",
+              borderRadius: "var(--radius-sm)",
+              border: "1px solid var(--border-lime)",
+              background: "var(--neon-lime-soft)",
+            }}
+          >
+            <div className="row-between">
+              <span style={{ fontSize: "0.8rem", color: "var(--neon-lime)", fontWeight: 600 }}>
+                Shown once — stored as a one-way hash
+                {issuedForAgent ? ` (${issuedForAgent})` : ""}
+              </span>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => setIssuedSecret(null)}
+              >
+                Dismiss
+              </button>
+            </div>
             <div className="row" style={{ flexWrap: "nowrap" }}>
               <div className="code-block" style={{ padding: 10, fontSize: "0.78rem", flex: 1 }}>
                 {issuedSecret}
               </div>
               <button
                 type="button"
-                className="btn btn-sm"
+                className={`btn btn-sm${copiedSecret ? " btn-lime" : ""}`}
                 onClick={() => void copySecret(issuedSecret)}
               >
-                Copy
+                {copiedSecret ? "Copied" : "Copy"}
               </button>
             </div>
           </div>
@@ -327,14 +410,16 @@ export default function KeysPage() {
               </tr>
             </thead>
             <tbody>
-              {keys.length === 0 ? (
+              {visibleKeys.length === 0 ? (
                 <tr>
                   <td colSpan={5} className="muted">
-                    No virtual keys issued yet.
+                    {keys.length === 0
+                      ? "No virtual keys issued yet."
+                      : "No active virtual keys. Toggle \"Show revoked\" to inspect revoked keys."}
                   </td>
                 </tr>
               ) : (
-                keys.map((k) => (
+                visibleKeys.map((k) => (
                   <tr key={k.id}>
                     <td className="mono">{k.key_prefix}</td>
                     <td>
@@ -353,14 +438,52 @@ export default function KeysPage() {
                       </span>
                     </td>
                     <td style={{ textAlign: "right" }}>
-                      {!k.revoked && (
+                      {!k.revoked ? (
+                        <div className="row" style={{ justifyContent: "flex-end", gap: 6 }}>
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            disabled={busy}
+                            onClick={() => void onRotate(k)}
+                          >
+                            Rotate
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-coral"
+                            disabled={busy}
+                            onClick={() => void onRevoke(k.id)}
+                          >
+                            Revoke
+                          </button>
+                        </div>
+                      ) : confirmDeleteId === k.id ? (
+                        <div className="row" style={{ justifyContent: "flex-end", gap: 6 }}>
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-coral"
+                            disabled={busy}
+                            onClick={() => void onDeletePermanently(k.id)}
+                          >
+                            Confirm delete
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            disabled={busy}
+                            onClick={() => setConfirmDeleteId(null)}
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      ) : (
                         <button
                           type="button"
-                          className="btn btn-sm btn-coral"
+                          className="btn btn-sm"
                           disabled={busy}
-                          onClick={() => void onRevoke(k.id)}
+                          onClick={() => setConfirmDeleteId(k.id)}
                         >
-                          Revoke
+                          Delete permanently
                         </button>
                       )}
                     </td>

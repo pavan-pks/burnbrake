@@ -297,3 +297,41 @@ def test_fail_mode_open_vs_closed_on_gate_timeout(monkeypatch):
         )
         assert closed_res.status_code == 503
         assert closed_res.json()["error"]["code"] == "proxy_fail_closed"
+
+
+def test_permanent_delete_requires_revoked_virtual_key(monkeypatch):
+    import vault as vault_mod
+
+    state = {1: {"id": 1, "revoked": False}}
+
+    def fake_delete_permanently(key_id: int) -> str:
+        row = state.get(key_id)
+        if not row:
+            return "not_found"
+        if not row["revoked"]:
+            return "active"
+        state.pop(key_id, None)
+        return "deleted"
+
+    def fake_revoke(key_id: int) -> bool:
+        if key_id not in state:
+            return False
+        state[key_id]["revoked"] = True
+        return True
+
+    monkeypatch.setattr(vault_mod, "delete_virtual_key_permanently", fake_delete_permanently)
+    monkeypatch.setattr(vault_mod, "revoke_virtual_key", fake_revoke)
+
+    with TestClient(main_mod.app) as client:
+        active_del = client.delete("/api/keys/1?permanent=true")
+        assert active_del.status_code == 400
+
+        rev = client.delete("/api/keys/1")
+        assert rev.status_code == 200
+
+        perm = client.delete("/api/keys/1?permanent=true")
+        assert perm.status_code == 200
+        assert perm.json()["status"] == "deleted"
+
+        missing = client.delete("/api/keys/1?permanent=true")
+        assert missing.status_code == 404

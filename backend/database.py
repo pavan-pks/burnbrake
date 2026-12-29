@@ -1113,3 +1113,17 @@ def revoke_virtual_key(key_id: int) -> bool:
         with conn.cursor() as cur:
             cur.execute("UPDATE virtual_keys SET revoked = TRUE WHERE id = %s;", (key_id,))
             return cur.rowcount > 0
+
+
+def delete_virtual_key_permanently(key_id: int) -> str:
+    """Hard-delete a virtual key only if it has already been revoked."""
+    with get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT revoked FROM virtual_keys WHERE id = %s;", (key_id,))
+            row = cur.fetchone()
+            if not row:
+                return "not_found"
+            if not bool(row["revoked"]):
+                return "active"
+            cur.execute("DELETE FROM virtual_keys WHERE id = %s AND revoked = TRUE;", (key_id,))
+            return "deleted" if cur.rowcount > 0 else "not_found"

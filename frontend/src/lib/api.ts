@@ -325,8 +325,9 @@ export async function issueVirtualKey(input: {
   });
 }
 
-export async function revokeVirtualKey(id: number): Promise<void> {
-  await apiRequest(`/api/keys/${id}`, { method: "DELETE" });
+export async function revokeVirtualKey(id: number, permanent = false): Promise<void> {
+  const qs = permanent ? "?permanent=true" : "";
+  await apiRequest(`/api/keys/${id}${qs}`, { method: "DELETE" });
 }
 
 export async function runAudit(agentId: string, lookbackHours = 24): Promise<AuditResponse> {

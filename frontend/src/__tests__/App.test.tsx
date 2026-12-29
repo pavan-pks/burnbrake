@@ -327,5 +327,118 @@ describe("BurnBrake web app", () => {
       expect(screen.getByText(/Total runtime: 42\.5 ms/)).toBeInTheDocument();
     });
     expect(screen.getAllByText("OK")).toHaveLength(3);
+    expect(screen.getByText("Proposed Policy Changes (Diff / Merge)")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Merge 2 selected changes" })).toBeInTheDocument();
+  }, 15000);
+
+  it("supports virtual key rotation, Show revoked, and permanent delete in KeysPage", async () => {
+    let keysState = [
+      {
+        id: 1,
+        key_prefix: "bb_live_active1",
+        agent_id: "support-bot",
+        credential_id: 10,
+        provider: "openai",
+        label: "support-bot key",
+        revoked: false,
+      },
+      {
+        id: 2,
+        key_prefix: "bb_live_oldrev1",
+        agent_id: "support-bot",
+        credential_id: 10,
+        provider: "openai",
+        label: "old key",
+        revoked: true,
+      },
+    ];
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = (init?.method || "GET").toUpperCase();
+      if (url.endsWith("/api/credentials")) {
+        return new Response(
+          JSON.stringify({
+            credentials: [{ id: 10, label: "Primary", provider: "openai", key_hint: "sk-...11" }],
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.endsWith("/api/agents")) {
+        return new Response(
+          JSON.stringify({
+            agents: [
+              {
+                agent_id: "support-bot",
+                budget_limit_usd: 5,
+                rate_limit_rpm: 30,
+                is_paused: false,
+                breaker_enabled: true,
+                circuit_tripped: false,
+                auto_downgrade: true,
+                allowed_purpose: "",
+                spend_usd: 0,
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.endsWith("/api/keys") && method === "GET") {
+        return new Response(JSON.stringify({ keys: keysState }), { status: 200 });
+      }
+      if (url.endsWith("/api/keys") && method === "POST") {
+        const next = {
+          id: 3,
+          key: "bb_live_rotated_secret_999",
+          key_prefix: "bb_live_rotate",
+          agent_id: "support-bot",
+          credential_id: 10,
+          provider: "openai",
+          label: "support-bot key",
+          revoked: false,
+        };
+        keysState = [next, ...keysState];
+        return new Response(JSON.stringify(next), { status: 200 });
+      }
+      if (url.includes("/api/keys/") && method === "DELETE") {
+        const id = Number(url.split("/api/keys/")[1].split("?")[0]);
+        if (url.includes("permanent=true")) {
+          keysState = keysState.filter((k) => k.id !== id);
+          return new Response(JSON.stringify({ status: "deleted", id }), { status: 200 });
+        }
+        keysState = keysState.map((k) => (k.id === id ? { ...k, revoked: true } : k));
+        return new Response(JSON.stringify({ status: "revoked", id }), { status: 200 });
+      }
+      return new Response(JSON.stringify({}), { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(
+      <MemoryRouter initialEntries={["/keys"]}>
+        <App />
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText("bb_live_active1", {}, { timeout: 4000 })).toBeInTheDocument();
+    expect(screen.queryByText("bb_live_oldrev1")).not.toBeInTheDocument();
+
+    // Rotate active key
+    fireEvent.click(screen.getByRole("button", { name: "Rotate" }));
+    expect(
+      await screen.findByText(/Shown once — stored as a one-way hash/i),
+    ).toBeInTheDocument();
+    expect(screen.getByText("bb_live_rotated_secret_999")).toBeInTheDocument();
+
+    // Toggle Show revoked and permanently delete old revoked key
+    fireEvent.click(screen.getByRole("checkbox", { name: /Show revoked/i }));
+    expect(await screen.findByText("bb_live_oldrev1")).toBeInTheDocument();
+    const deleteBtns = screen.getAllByRole("button", { name: "Delete permanently" });
+    fireEvent.click(deleteBtns[deleteBtns.length - 1]);
+    fireEvent.click(screen.getByRole("button", { name: "Confirm delete" }));
+
+    await waitFor(() => {
+      expect(screen.queryByText("bb_live_oldrev1")).not.toBeInTheDocument();
+    });
   }, 15000);
 });

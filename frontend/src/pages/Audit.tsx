@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import {
@@ -14,10 +14,10 @@ import MetricCard from "@/components/MetricCard";
 import SectionCard from "@/components/SectionCard";
 import { IconPlay } from "@/components/Icons";
 import {
-  applyPolicyFixes,
   getAgents,
   getLatestReport,
   runAudit,
+  savePolicy,
   type AgentPolicy,
   type AuditResponse,
   type ReportRecord,
@@ -33,7 +33,13 @@ export default function Audit() {
   const [audit, setAudit] = useState<AuditResponse | null>(null);
   const [report, setReport] = useState<ReportRecord | null>(null);
   const [running, setRunning] = useState(false);
-  const [applied, setApplied] = useState(false);
+  const [merging, setMerging] = useState(false);
+  const [discarded, setDiscarded] = useState(false);
+  const [decisions, setDecisions] = useState<Record<string, boolean>>({
+    breaker_enabled: true,
+    auto_downgrade: true,
+    budget_limit_usd: false,
+  });
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -48,7 +54,12 @@ export default function Audit() {
 
   useEffect(() => {
     if (!agentId) return;
-    setApplied(false);
+    setDiscarded(false);
+    setDecisions({
+      breaker_enabled: true,
+      auto_downgrade: true,
+      budget_limit_usd: false,
+    });
     getLatestReport(agentId)
       .then((r) => setReport(r))
       .catch(() => setReport(null));
@@ -59,7 +70,12 @@ export default function Audit() {
     setRunning(true);
     setError(null);
     setNotice(null);
-    setApplied(false);
+    setDiscarded(false);
+    setDecisions({
+      breaker_enabled: true,
+      auto_downgrade: true,
+      budget_limit_usd: false,
+    });
 
     try {
       const res = await runAudit(agentId, 24);
@@ -75,15 +91,86 @@ export default function Audit() {
     }
   };
 
-  const onApply = async () => {
-    if (!agentId) return;
+  const selectedAgent = useMemo(
+    () => agents.find((a) => a.agent_id === agentId) ?? null,
+    [agents, agentId],
+  );
+
+  const loopWaste = audit?.redundancy_output.total_waste_usd ?? report?.total_waste_usd ?? 0;
+  const overspend = audit?.router_output.total_overspend_usd ?? report?.total_overspend_usd ?? 0;
+  const recoverable =
+    audit?.report_output?.grand_total_usd ?? report?.grand_total_usd ?? loopWaste + overspend;
+
+  const proposedChanges = useMemo(() => {
+    if (!selectedAgent) return [];
+    const currentCap = Number(selectedAgent.budget_limit_usd ?? 1);
+    const tightenedCap = Math.max(
+      0.5,
+      Number((Math.max(selectedAgent.spend_usd || 0, 0.25) * 2).toFixed(2)),
+    );
+    const proposedCap = tightenedCap < currentCap ? tightenedCap : Math.max(0.5, Number((currentCap * 0.8).toFixed(2)));
+
+    return [
+      {
+        field: "breaker_enabled" as const,
+        label: "Loop Breaker",
+        currentVal: selectedAgent.breaker_enabled ? "On" : "Off",
+        proposedVal: "On",
+        reason: `${audit?.redundancy_output.flags.length ?? 0} loop/bloat flags detected`,
+        savings: usd(loopWaste),
+        applyPatch: { breaker_enabled: true },
+      },
+      {
+        field: "auto_downgrade" as const,
+        label: "Fast-Path Downgrade",
+        currentVal: selectedAgent.auto_downgrade ? "On" : "Off",
+        proposedVal: "On",
+        reason: `${audit?.router_output.flags.length ?? 0} overprovisioned calls`,
+        savings: usd(overspend),
+        applyPatch: { auto_downgrade: true },
+      },
+      {
+        field: "budget_limit_usd" as const,
+        label: "Budget Cap",
+        currentVal: `$${currentCap.toFixed(2)}`,
+        proposedVal: `$${proposedCap.toFixed(2)}`,
+        reason: "Tighten cap around observed spend headroom",
+        savings: "Cap risk",
+        applyPatch: { budget_limit_usd: proposedCap },
+      },
+    ];
+  }, [selectedAgent, audit, loopWaste, overspend]);
+
+  const acceptedCount = proposedChanges.filter((c) => Boolean(decisions[c.field])).length;
+
+  const onMergeSelected = async () => {
+    if (!selectedAgent || acceptedCount === 0) return;
+    setMerging(true);
     setError(null);
     try {
-      await applyPolicyFixes(agentId);
-      setApplied(true);
-      setNotice(`Applied recommended breaker and auto-downgrade policy to ${agentId}`);
+      let nextPolicy = {
+        is_paused: selectedAgent.is_paused,
+        budget_limit_usd: selectedAgent.budget_limit_usd,
+        rate_limit_rpm: selectedAgent.rate_limit_rpm,
+        breaker_enabled: selectedAgent.breaker_enabled,
+        auto_downgrade: selectedAgent.auto_downgrade,
+        allowed_purpose: selectedAgent.allowed_purpose,
+        enforcement_mode: selectedAgent.enforcement_mode ?? "enforce",
+        fail_mode: selectedAgent.fail_mode ?? "open",
+      };
+      for (const ch of proposedChanges) {
+        if (decisions[ch.field]) {
+          nextPolicy = { ...nextPolicy, ...ch.applyPatch };
+        }
+      }
+      await savePolicy(selectedAgent.agent_id, nextPolicy);
+      const refreshed = await getAgents();
+      setAgents(refreshed);
+      setNotice(`Merged ${acceptedCount} policy change(s) into ${selectedAgent.agent_id}.`);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to apply fixes");
+      setError(err instanceof Error ? err.message : "Failed to merge policy changes");
+    } finally {
+      setMerging(false);
     }
   };
 
@@ -110,10 +197,6 @@ export default function Audit() {
     }
   };
 
-  const loopWaste = audit?.redundancy_output.total_waste_usd ?? report?.total_waste_usd ?? 0;
-  const overspend = audit?.router_output.total_overspend_usd ?? report?.total_overspend_usd ?? 0;
-  const recoverable =
-    audit?.report_output?.grand_total_usd ?? report?.grand_total_usd ?? loopWaste + overspend;
   const markdown = audit?.report_output?.markdown || report?.markdown || "";
 
   const wasteChartData = [
@@ -292,32 +375,130 @@ export default function Audit() {
           </div>
         </SectionCard>
 
-        <SectionCard title="Recommended actions">
-          <p style={{ fontSize: "0.88rem" }}>
-            Applying fixes enables the semantic loop circuit breaker and turns on complexity-based auto-downgrade for{" "}
-            <strong style={{ color: "var(--ink)" }}>{agentId || "the selected agent"}</strong>.
-          </p>
-          <div className="row">
-            <button
-              type="button"
-              className="btn btn-lime"
-              disabled={!agentId || applied}
-              onClick={() => void onApply()}
-            >
-              {applied ? "Fixes applied" : "Apply fixes"}
-            </button>
-            <button type="button" className="btn" disabled={!markdown} onClick={onDownloadMd}>
-              Download Markdown
-            </button>
-            <button
-              type="button"
-              className="btn"
-              disabled={!audit && !report}
-              onClick={() => void onCopyJson()}
-            >
-              Copy JSON
-            </button>
-          </div>
+        <SectionCard
+          title="Proposed Policy Changes (Diff / Merge)"
+          subtitle={
+            selectedAgent
+              ? `Review and merge selected rules into ${selectedAgent.agent_id}`
+              : "Select an agent to review policy diffs"
+          }
+          right={
+            <div className="row" style={{ gap: 6 }}>
+              <button type="button" className="btn btn-sm" disabled={!markdown} onClick={onDownloadMd}>
+                Download Markdown
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm"
+                disabled={!audit && !report}
+                onClick={() => void onCopyJson()}
+              >
+                Copy JSON
+              </button>
+            </div>
+          }
+        >
+          {!selectedAgent || discarded ? (
+            <p style={{ fontSize: "0.86rem" }}>
+              {discarded
+                ? "Proposed changes discarded. Run Audit again to regenerate."
+                : "No agent selected."}
+            </p>
+          ) : (
+            <div className="stack" style={{ gap: 12 }}>
+              <div className="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Field</th>
+                      <th>Current → Proposed</th>
+                      <th>Reason & Savings</th>
+                      <th style={{ textAlign: "right" }}>Decision</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {proposedChanges.map((ch) => {
+                      const accepted = Boolean(decisions[ch.field]);
+                      return (
+                        <tr key={ch.field}>
+                          <td style={{ fontWeight: 600, color: "var(--ink)" }}>{ch.label}</td>
+                          <td className="mono numeric" style={{ fontSize: "0.8rem" }}>
+                            <span
+                              style={{
+                                color: "var(--neon-coral)",
+                                background: "var(--neon-coral-soft)",
+                                padding: "2px 6px",
+                                borderRadius: 4,
+                              }}
+                            >
+                              {ch.currentVal}
+                            </span>{" "}
+                            →{" "}
+                            <span
+                              style={{
+                                color: "var(--neon-lime)",
+                                background: "var(--neon-lime-soft)",
+                                padding: "2px 6px",
+                                borderRadius: 4,
+                              }}
+                            >
+                              {ch.proposedVal}
+                            </span>
+                          </td>
+                          <td style={{ fontSize: "0.8rem" }}>
+                            <div>{ch.reason}</div>
+                            <div className="mono numeric muted">{ch.savings}</div>
+                          </td>
+                          <td style={{ textAlign: "right" }}>
+                            <div className="row" style={{ justifyContent: "flex-end", gap: 4 }}>
+                              <button
+                                type="button"
+                                className={`btn btn-sm${accepted ? " btn-lime" : ""}`}
+                                onClick={() =>
+                                  setDecisions((d) => ({ ...d, [ch.field]: true }))
+                                }
+                              >
+                                Accept
+                              </button>
+                              <button
+                                type="button"
+                                className={`btn btn-sm${!accepted ? " btn-cyan" : ""}`}
+                                onClick={() =>
+                                  setDecisions((d) => ({ ...d, [ch.field]: false }))
+                                }
+                              >
+                                Keep mine
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+              <div className="row-between">
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  disabled={merging}
+                  onClick={() => setDiscarded(true)}
+                >
+                  Discard
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-lime"
+                  disabled={merging || acceptedCount === 0}
+                  onClick={() => void onMergeSelected()}
+                >
+                  {merging
+                    ? "Merging..."
+                    : `Merge ${acceptedCount} selected changes`}
+                </button>
+              </div>
+            </div>
+          )}
         </SectionCard>
       </section>
 

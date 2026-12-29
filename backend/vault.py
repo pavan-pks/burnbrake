@@ -15,6 +15,7 @@ from database import (
     create_credential as db_create_credential,
     create_virtual_key as db_create_virtual_key,
     delete_credential as db_delete_credential,
+    delete_virtual_key_permanently as db_delete_virtual_key_permanently,
     list_credentials as db_list_credentials,
     list_virtual_keys as db_list_virtual_keys,
     resolve_virtual_key as db_resolve_virtual_key,
@@ -107,6 +108,10 @@ def list_virtual_keys() -> list[dict[str, Any]]:
 
 def revoke_virtual_key(key_id: int) -> bool:
     return db_revoke_virtual_key(key_id)
+
+
+def delete_virtual_key_permanently(key_id: int) -> str:
+    return db_delete_virtual_key_permanently(key_id)
 
 
 def authenticate_virtual_key(raw_key: str) -> Optional[dict[str, Any]]:
