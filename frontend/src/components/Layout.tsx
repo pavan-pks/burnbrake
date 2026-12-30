@@ -13,13 +13,7 @@ import {
   IconPower,
   IconSun,
 } from "@/components/Icons";
-import {
-  API_BASE_URL,
-  GITHUB_URL,
-  PROXY_BASE_URL,
-  getOperatorKey,
-  setOperatorKey,
-} from "@/lib/api";
+import { GITHUB_URL, PROXY_BASE_URL, getOperatorKey, setOperatorKey } from "@/lib/api";
 
 const THEME_STORAGE_KEY = "burnbrake_theme";
 type ThemeMode = "light" | "dark";
@@ -45,27 +39,6 @@ export default function Layout({ children }: { children: ReactNode }) {
   const { pathname } = useLocation();
   const [opKey, setOpKey] = useState(() => getOperatorKey());
   const [theme, setTheme] = useState<ThemeMode>(() => readInitialTheme());
-  const [sseLive, setSseLive] = useState(false);
-  const [lastUpdated, setLastUpdated] = useState<string>(() =>
-    new Date().toLocaleTimeString([], { hour12: false }),
-  );
-
-  useEffect(() => {
-    if (typeof EventSource === "undefined") return;
-    const es = new EventSource(`${API_BASE_URL}/api/stream`);
-    es.onopen = () => {
-      setSseLive(true);
-      setLastUpdated(new Date().toLocaleTimeString([], { hour12: false }));
-    };
-    es.onmessage = () => {
-      setSseLive(true);
-      setLastUpdated(new Date().toLocaleTimeString([], { hour12: false }));
-    };
-    es.onerror = () => {
-      setSseLive(false);
-    };
-    return () => es.close();
-  }, []);
 
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", theme);
@@ -153,12 +126,8 @@ export default function Layout({ children }: { children: ReactNode }) {
               <IconPower size={13} />
               <span>Control plane</span>
             </span>
-            <span
-              className={`pill numeric mono ${sseLive ? "pill-lime" : ""}`}
-              title={sseLive ? "SSE stream connected" : "Connecting to SSE stream"}
-            >
-              <span>{sseLive ? "● Live" : "○ Reconnecting…"}</span>
-              <span className="muted">{lastUpdated}</span>
+            <span className="mono muted" style={{ fontSize: "0.78rem" }}>
+              Inline AI spend firewall
             </span>
           </div>
           <div className="row">

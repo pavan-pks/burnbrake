@@ -189,8 +189,11 @@ def api_metrics():
 
 
 @app.get("/api/calls", dependencies=[Depends(require_operator_key)])
-def api_calls(limit: int = Query(default=30, ge=1, le=200)):
-    return get_all_calls(limit=limit)
+def api_calls(
+    limit: int = Query(default=30, ge=1, le=200),
+    include_prompts: bool = Query(default=True),
+):
+    return get_all_calls(limit=limit, include_prompts=include_prompts)
 
 
 @app.get("/api/agents")

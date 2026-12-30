@@ -79,10 +79,15 @@ def report_generator_node(state: BurnBrakeState) -> dict[str, Any]:
             "4. Compounding History Growth Risk (explicitly note how a 30-step loop costs ~9x more than a 10-step loop)\n"
             "5. Recommended Policy Fixes (Circuit Breaker + Auto-Downgrade)\n"
         )
-        primary_model = select_audit_model()
-        candidates = [primary_model]
+        primary_model = os.getenv("AUDIT_LLM_MODEL", "").strip() or select_audit_model()
+        candidates: list[str] = [primary_model]
         if primary_model.startswith("groq/"):
             candidates.append("groq/llama-3.3-70b-versatile")
+        if os.getenv("GEMINI_API_KEY", "").strip():
+            candidates.extend(["gemini/gemini-2.5-flash", "gemini/gemini-3.5-flash-lite"])
+        if os.getenv("OPENAI_API_KEY", "").strip():
+            candidates.append("openai/gpt-4o-mini")
+        candidates = list(dict.fromkeys(candidates))
 
         last_exc: Exception | None = None
         for model_name in candidates:

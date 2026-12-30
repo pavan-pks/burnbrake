@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import {
   Bar,
   BarChart,
@@ -15,7 +15,6 @@ interface CallTracePanelProps {
   calls: CallRecord[];
   analytics: AnalyticsResponse | null;
   agents: AgentPolicy[];
-  initialStatusFilter?: StatusFilter;
 }
 
 type StatusFilter = "all" | "allowed" | "403" | "429";
@@ -60,21 +59,12 @@ function triggerDownload(filename: string, mime: string, body: string) {
   URL.revokeObjectURL(url);
 }
 
-export function CallTracePanel({
-  calls,
-  analytics,
-  agents,
-  initialStatusFilter = "all",
-}: CallTracePanelProps) {
-  const [statusFilter, setStatusFilter] = useState<StatusFilter>(initialStatusFilter);
+export function CallTracePanel({ calls, analytics, agents }: CallTracePanelProps) {
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [agentFilter, setAgentFilter] = useState<string>("all");
   const [search, setSearch] = useState<string>("");
   const [selectedCall, setSelectedCall] = useState<CallRecord | null>(null);
   const [curlCopied, setCurlCopied] = useState(false);
-
-  useEffect(() => {
-    setStatusFilter(initialStatusFilter);
-  }, [initialStatusFilter]);
 
   const handleCopyCurl = async (c: CallRecord) => {
     const model = c.requested_model || c.model || "gpt-4o";
@@ -418,49 +408,6 @@ export function CallTracePanel({
           />
         </div>
 
-        {(statusFilter !== "all" || agentFilter !== "all" || search.trim() !== "") && (
-          <div className="row" style={{ gap: 8, marginBottom: 12 }}>
-            {statusFilter !== "all" && (
-              <button
-                type="button"
-                className="btn btn-sm"
-                onClick={() => setStatusFilter("all")}
-              >
-                Status: {statusFilter === "allowed" ? "200 OK" : statusFilter} ×
-              </button>
-            )}
-            {agentFilter !== "all" && (
-              <button
-                type="button"
-                className="btn btn-sm mono"
-                onClick={() => setAgentFilter("all")}
-              >
-                Agent: {agentFilter} ×
-              </button>
-            )}
-            {search.trim() !== "" && (
-              <button
-                type="button"
-                className="btn btn-sm"
-                onClick={() => setSearch("")}
-              >
-                Query: "{search.trim()}" ×
-              </button>
-            )}
-            <button
-              type="button"
-              className="btn btn-sm"
-              onClick={() => {
-                setStatusFilter("all");
-                setAgentFilter("all");
-                setSearch("");
-              }}
-            >
-              Clear all
-            </button>
-          </div>
-        )}
-
         <div className="table-wrap">
           <table>
             <thead>
@@ -603,7 +550,7 @@ export function CallTracePanel({
                   className="btn btn-sm"
                   onClick={() => void handleCopyCurl(selectedCall)}
                 >
-                  {curlCopied ? "Copied ✓" : "Copy as cURL"}
+                  {curlCopied ? "Copied cURL" : "Copy as cURL"}
                 </button>
                 <button type="button" className="btn btn-sm" onClick={() => setSelectedCall(null)}>
                   Close

@@ -45,6 +45,7 @@ export default function AgentsPage() {
   const [credentials, setCredentials] = useState<UpstreamCredential[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
 
   // + New Agent Modal Wizard state
@@ -69,12 +70,13 @@ export default function AgentsPage() {
   const [issuedSecret, setIssuedSecret] = useState<string | null>(null);
 
   const refresh = useCallback(async () => {
-    const results = await Promise.allSettled([
-      getAgents(),
-      getAnalytics(),
-      listCredentials(),
-      getCalls(200),
-    ]);
+    try {
+      const results = await Promise.allSettled([
+        getAgents(),
+        getAnalytics(),
+        listCredentials(),
+        getCalls(200, { includePrompts: false }),
+      ]);
 
     if (results[0].status === "fulfilled") setAgents(results[0].value);
     if (results[1].status === "fulfilled") setAnalytics(results[1].value);
@@ -104,6 +106,9 @@ export default function AgentsPage() {
       );
     } else {
       setError(null);
+    }
+    } finally {
+      setLoading(false);
     }
   }, []);
 
@@ -327,180 +332,173 @@ export default function AgentsPage() {
         </div>
       )}
 
-      {/* Top KPI Strip + Agents List OR Actionable Empty State */}
-      {agents.length === 0 ? (
-        <SectionCard title="No agents configured yet">
-          <div className="stack" style={{ gap: 12 }}>
-            <p style={{ fontSize: "0.9rem" }}>
-              Connect a provider API key, set a dollar cap and allowed purpose, and issue a scoped{" "}
-              <code className="mono">bb_live_...</code> virtual key in under 60 seconds.
-            </p>
-            <div className="row">
-              <button type="button" className="btn btn-cyan" onClick={openWizard}>
-                <IconPower size={15} />
-                <span>+ New Agent</span>
-              </button>
-              <Link to="/docs" className="btn">
-                Read Docs
-              </Link>
-            </div>
-          </div>
-        </SectionCard>
-      ) : (
-        <>
-          <section className="grid-3" aria-label="Fleet summary">
-            <MetricCard
-              label="Active Agents"
-              value={String(activeCount)}
-              sub={`${agents.length} total registered`}
-              accent="cyan"
-            />
-            <MetricCard
-              label={`Total Spend (${timeRange})`}
-              value={usd(fleetStats.spend)}
-              sub={`Without BurnBrake: ${usd(fleetStats.unprotected)}`}
-              accent="coral"
-            />
-            <MetricCard
-              label={`Estimated Savings (${timeRange})`}
-              value={usd(fleetStats.saved)}
-              sub={`${fleetStats.rate.toFixed(1)}% saved`}
-              accent="lime"
-            />
-          </section>
+      {/* Top KPI Strip (3 cards max) */}
+      <section className="grid-3" aria-label="Fleet summary">
+        <MetricCard
+          label="Active Agents"
+          value={String(activeCount)}
+          sub={`${agents.length} total registered`}
+          accent="cyan"
+        />
+        <MetricCard
+          label={`Total Spend (${timeRange})`}
+          value={usd(fleetStats.spend)}
+          sub={`Without BurnBrake: ${usd(fleetStats.unprotected)}`}
+          accent="coral"
+        />
+        <MetricCard
+          label={`Estimated Savings (${timeRange})`}
+          value={usd(fleetStats.saved)}
+          sub={`${fleetStats.rate.toFixed(1)}% saved`}
+          accent="lime"
+        />
+      </section>
 
-          <SectionCard
-            title="Your agents"
-            subtitle="Sorted by risk (Tripped → Paused → High Utilization → Active). Click any agent to inspect."
-          >
-            <div className="table-wrap">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Agent ID</th>
-                    <th>Status</th>
-                    <th>Spend vs Cap</th>
-                    <th>Allowed purpose</th>
-                    <th style={{ textAlign: "right" }}>Actions</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {sortedAgents.map((a) => {
-                    const spend = Number(a.spend_usd ?? 0);
-                    const cap = Number(a.budget_limit_usd ?? 0);
-                    const pct = cap > 0 ? Math.min(100, (spend / cap) * 100) : 0;
-                    const statusLabel = a.is_paused
-                      ? "❚❚ Paused"
-                      : a.circuit_tripped
-                        ? "▲ Tripped"
-                        : "● Active";
+      {/* Agents List / Table */}
+      <SectionCard
+        title="Your agents"
+        subtitle="Sorted by risk (Tripped → Paused → High Utilization → Active). Click any agent to inspect."
+      >
+        <div className="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Agent ID</th>
+                <th>Status</th>
+                <th>Spend vs Cap</th>
+                <th>Allowed purpose</th>
+                <th style={{ textAlign: "right" }}>Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {loading && sortedAgents.length === 0 ? (
+                <tr>
+                  <td colSpan={5} className="muted">
+                    Loading agents and live telemetry…
+                  </td>
+                </tr>
+              ) : sortedAgents.length === 0 ? (
+                <tr>
+                  <td colSpan={5} className="muted">
+                    No agents configured yet. Click "+ New Agent" to connect your first agent.
+                  </td>
+                </tr>
+              ) : (
+                sortedAgents.map((a) => {
+                  const spend = Number(a.spend_usd ?? 0);
+                  const cap = Number(a.budget_limit_usd ?? 0);
+                  const pct = cap > 0 ? Math.min(100, (spend / cap) * 100) : 0;
+                  const statusLabel = a.is_paused
+                    ? "Paused"
+                    : a.circuit_tripped
+                      ? "Tripped"
+                      : "Active";
 
-                    return (
-                      <tr key={a.agent_id}>
-                        <td>
-                          <Link
-                            to={`/agents/${encodeURIComponent(a.agent_id)}`}
-                            className="mono"
-                            style={{ color: "var(--neon-cyan)", fontWeight: 600 }}
+                  return (
+                    <tr key={a.agent_id}>
+                      <td>
+                        <Link
+                          to={`/agents/${encodeURIComponent(a.agent_id)}`}
+                          className="mono"
+                          style={{ color: "var(--neon-cyan)", fontWeight: 600 }}
+                        >
+                          {a.agent_id}
+                        </Link>
+                      </td>
+                      <td>
+                        <div className="row" style={{ gap: 6 }}>
+                          <span
+                            className={`pill ${
+                              a.is_paused || a.circuit_tripped ? "pill-coral" : "pill-lime"
+                            }`}
                           >
-                            {a.agent_id}
-                          </Link>
-                        </td>
-                        <td>
-                          <div className="row" style={{ gap: 6 }}>
+                            {statusLabel}
+                          </span>
+                          {a.enforcement_mode === "shadow" && (
                             <span
-                              className={`pill ${
-                                a.is_paused || a.circuit_tripped ? "pill-coral" : "pill-lime"
-                              }`}
-                            >
-                              {statusLabel}
-                            </span>
-                            {a.enforcement_mode === "shadow" && (
-                              <span
-                                className="pill mono"
-                                style={{
-                                  background: "rgba(251, 191, 36, 0.14)",
-                                  borderColor: "var(--neon-amber)",
-                                  color: "var(--neon-amber)",
-                                }}
-                              >
-                                ⊘ Shadow
-                              </span>
-                            )}
-                          </div>
-                        </td>
-                        <td style={{ minWidth: 190 }}>
-                          <div className="stack" style={{ gap: 5 }}>
-                            <div className="mono numeric" style={{ fontSize: "0.78rem" }}>
-                              {usd(spend, 2)} / {cap > 0 ? `$${cap.toFixed(2)}` : "Uncapped"}
-                            </div>
-                            <div
+                              className="pill mono"
                               style={{
-                                height: 6,
-                                borderRadius: 999,
-                                background: "var(--bg-elevated)",
-                                border: "1px solid var(--border)",
-                                overflow: "hidden",
+                                background: "rgba(251, 191, 36, 0.14)",
+                                borderColor: "var(--neon-amber)",
+                                color: "var(--neon-amber)",
                               }}
                             >
-                              <div
-                                style={{
-                                  width: "100%",
-                                  height: "100%",
-                                  transform: `scaleX(${Math.max(spend > 0 ? 0.02 : 0, pct / 100)})`,
-                                  transformOrigin: "left",
-                                  background:
-                                    a.circuit_tripped || pct >= 100
-                                      ? "var(--neon-coral)"
-                                      : pct >= 80
-                                        ? "var(--neon-cyan)"
-                                        : "var(--neon-lime)",
-                                  transition: "transform 220ms ease",
-                                }}
-                              />
-                            </div>
+                              SHADOW
+                            </span>
+                          )}
+                        </div>
+                      </td>
+                      <td style={{ minWidth: 190 }}>
+                        <div className="stack" style={{ gap: 5 }}>
+                          <div className="mono numeric" style={{ fontSize: "0.78rem" }}>
+                            {usd(spend, 2)} / {cap > 0 ? `$${cap.toFixed(2)}` : "Uncapped"}
                           </div>
-                        </td>
-                        <td className="truncate" title={a.allowed_purpose}>
-                          {a.allowed_purpose || "Unrestricted"}
-                        </td>
-                        <td style={{ textAlign: "right" }}>
-                          <div className="row" style={{ justifyContent: "flex-end" }}>
+                          <div
+                            style={{
+                              height: 6,
+                              borderRadius: 999,
+                              background: "var(--bg-elevated)",
+                              border: "1px solid var(--border)",
+                              overflow: "hidden",
+                            }}
+                          >
+                            <div
+                              style={{
+                                width: "100%",
+                                height: "100%",
+                                transform: `scaleX(${Math.max(spend > 0 ? 0.02 : 0, pct / 100)})`,
+                                transformOrigin: "left",
+                                background:
+                                  a.circuit_tripped || pct >= 100
+                                    ? "var(--neon-coral)"
+                                    : pct >= 80
+                                      ? "var(--neon-cyan)"
+                                      : "var(--neon-lime)",
+                                transition: "transform 220ms ease",
+                              }}
+                            />
+                          </div>
+                        </div>
+                      </td>
+                      <td className="truncate" title={a.allowed_purpose}>
+                        {a.allowed_purpose || "Unrestricted"}
+                      </td>
+                      <td style={{ textAlign: "right" }}>
+                        <div className="row" style={{ justifyContent: "flex-end" }}>
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            disabled={busy}
+                            onClick={() => void onTogglePause(a)}
+                          >
+                            {a.is_paused ? "Resume" : "Pause"}
+                          </button>
+                          {a.circuit_tripped && (
                             <button
                               type="button"
-                              className="btn btn-sm"
+                              className="btn btn-sm btn-coral"
                               disabled={busy}
-                              onClick={() => void onTogglePause(a)}
+                              onClick={() => void onResetBreaker(a.agent_id)}
                             >
-                              {a.is_paused ? "Resume" : "Pause"}
+                              Reset
                             </button>
-                            {a.circuit_tripped && (
-                              <button
-                                type="button"
-                                className="btn btn-sm btn-coral"
-                                disabled={busy}
-                                onClick={() => void onResetBreaker(a.agent_id)}
-                              >
-                                Reset
-                              </button>
-                            )}
-                            <Link
-                              to={`/agents/${encodeURIComponent(a.agent_id)}`}
-                              className="btn btn-sm btn-cyan"
-                            >
-                              Configure →
-                            </Link>
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          </SectionCard>
-        </>
-      )}
+                          )}
+                          <Link
+                            to={`/agents/${encodeURIComponent(a.agent_id)}`}
+                            className="btn btn-sm btn-cyan"
+                          >
+                            Configure →
+                          </Link>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
+      </SectionCard>
 
       {/* + New Agent Modal Wizard */}
       {wizardOpen && (

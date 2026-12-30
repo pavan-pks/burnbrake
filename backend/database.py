@@ -444,19 +444,21 @@ def get_metrics() -> dict[str, Any]:
     }
 
 
-def get_all_calls(limit: int = 30) -> list[dict[str, Any]]:
+def get_all_calls(limit: int = 30, include_prompts: bool = True) -> list[dict[str, Any]]:
     """Return the most recent intercepted LLM calls ordered by timestamp DESC."""
     safe_limit = max(1, min(int(limit), 200))
+    prompt_col = "prompt" if include_prompts else "'' AS prompt"
+    timings_col = "gate_timings" if include_prompts else "NULL::jsonb AS gate_timings"
     with get_connection() as conn:
         with conn.cursor() as cur:
             cur.execute(
-                """
+                f"""
                 SELECT
                     id,
                     COALESCE(run_id, 'live') AS run_id,
                     agent_id,
                     COALESCE(task_id, '') AS task_id,
-                    prompt,
+                    {prompt_col},
                     model,
                     COALESCE(requested_model, model) AS requested_model,
                     COALESCE(served_model, model) AS served_model,
@@ -469,7 +471,7 @@ def get_all_calls(limit: int = 30) -> list[dict[str, Any]]:
                     COALESCE(is_blocked, FALSE) AS is_blocked,
                     COALESCE(block_reason, '') AS block_reason,
                     COALESCE(would_have_blocked, FALSE) AS would_have_blocked,
-                    gate_timings,
+                    {timings_col},
                     latency_ms,
                     timestamp
                 FROM llm_calls

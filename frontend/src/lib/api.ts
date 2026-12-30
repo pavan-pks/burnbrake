@@ -243,9 +243,16 @@ export async function getAgents(): Promise<AgentPolicy[]> {
   return Array.isArray(data) ? data : (data.agents ?? []);
 }
 
-export async function getCalls(limit = 50): Promise<CallRecord[]> {
+export async function getCalls(
+  limit = 50,
+  options?: { includePrompts?: boolean },
+): Promise<CallRecord[]> {
+  const params = new URLSearchParams({ limit: String(limit) });
+  if (options?.includePrompts === false) {
+    params.set("include_prompts", "false");
+  }
   const data = await apiRequest<{ calls?: CallRecord[] } | CallRecord[]>(
-    `/api/calls?limit=${limit}`,
+    `/api/calls?${params.toString()}`,
   );
   return Array.isArray(data) ? data : (data.calls ?? []);
 }

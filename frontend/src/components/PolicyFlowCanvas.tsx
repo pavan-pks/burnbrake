@@ -163,7 +163,6 @@ export default function PolicyFlowCanvas({
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [drawerError, setDrawerError] = useState<string | null>(null);
-  const [savedBanner, setSavedBanner] = useState(false);
   const [copiedMsg, setCopiedMsg] = useState<string | null>(null);
 
   // Editable node form states synced from agent
@@ -227,11 +226,11 @@ export default function PolicyFlowCanvas({
           title: "Kill Switch",
           summary: `${
             agent.circuit_tripped
-              ? "▲ Tripped"
+              ? "Tripped"
               : agent.is_paused
-                ? "❚❚ Paused"
-                : "● Armed"
-          }${agent.enforcement_mode === "shadow" ? " · ⊘ Shadow" : ""}`,
+                ? "Paused"
+                : "Armed"
+          }${agent.enforcement_mode === "shadow" ? " · SHADOW" : ""}`,
           tone: globalTone,
           icon: <IconPower size={15} />,
           selected: selectedNodeId === "kill-switch",
@@ -349,37 +348,9 @@ export default function PolicyFlowCanvas({
     }));
   }, [globalTone]);
 
-  const isDirty = useMemo(() => {
-    if (selectedNodeId === "purpose-guard") {
-      return purposeDraft.trim() !== (agent.allowed_purpose || "").trim();
-    }
-    if (selectedNodeId === "loop-breaker") {
-      return breakerDraft !== Boolean(agent.breaker_enabled);
-    }
-    if (selectedNodeId === "budget-cap") {
-      return (
-        budgetDraft !== String(agent.budget_limit_usd ?? 5) ||
-        rpmDraft !== String(agent.rate_limit_rpm ?? 30)
-      );
-    }
-    if (selectedNodeId === "auto-downgrade") {
-      return downgradeDraft !== Boolean(agent.auto_downgrade);
-    }
-    return false;
-  }, [
-    selectedNodeId,
-    purposeDraft,
-    breakerDraft,
-    budgetDraft,
-    rpmDraft,
-    downgradeDraft,
-    agent,
-  ]);
-
   const persistPolicy = async (patch: Partial<AgentPolicy>) => {
     setBusy(true);
     setDrawerError(null);
-    setSavedBanner(false);
     try {
       await savePolicy(agent.agent_id, {
         is_paused: patch.is_paused ?? agent.is_paused,
@@ -392,8 +363,6 @@ export default function PolicyFlowCanvas({
         fail_mode: patch.fail_mode ?? agent.fail_mode ?? "open",
       });
       await onUpdated();
-      setSavedBanner(true);
-      setTimeout(() => setSavedBanner(false), 2500);
     } catch (err) {
       setDrawerError(err instanceof Error ? err.message : "Failed to save node");
     } finally {
@@ -404,12 +373,9 @@ export default function PolicyFlowCanvas({
   const onResetCircuit = async () => {
     setBusy(true);
     setDrawerError(null);
-    setSavedBanner(false);
     try {
       await resetPolicy(agent.agent_id);
       await onUpdated();
-      setSavedBanner(true);
-      setTimeout(() => setSavedBanner(false), 2500);
     } catch (err) {
       setDrawerError(err instanceof Error ? err.message : "Failed to reset circuit");
     } finally {
@@ -519,27 +485,6 @@ resp = client.chat.completions.create(
             {drawerError && (
               <div role="alert" className="alert-error">
                 {drawerError}
-              </div>
-            )}
-            {isDirty && !savedBanner && (
-              <div
-                role="status"
-                style={{
-                  padding: "8px 12px",
-                  borderRadius: "var(--radius-sm)",
-                  border: "1px solid var(--neon-amber)",
-                  background: "rgba(251, 191, 36, 0.12)",
-                  color: "var(--neon-amber)",
-                  fontSize: "0.8rem",
-                  fontWeight: 500,
-                }}
-              >
-                Unsaved changes — click Save Node to apply
-              </div>
-            )}
-            {savedBanner && (
-              <div role="status" className="alert-ok">
-                Saved ✓
               </div>
             )}
             {copiedMsg && (
