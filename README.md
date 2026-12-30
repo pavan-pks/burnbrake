@@ -21,8 +21,20 @@
   </p>
 </div>
 
-![Interactive Policy Pipeline](docs/assets/pipeline.png)
-![Gate-by-Gate Trace Waterfall](docs/assets/trace-waterfall.png)
+<div align="center">
+  <table>
+    <tr>
+      <td align="center" width="66%">
+        <img src="docs/assets/pipeline.png" alt="Interactive Policy Pipeline" width="100%" /><br />
+        <sub><b>Interactive Policy Pipeline</b> — 7-node React Flow guardrails per agent</sub>
+      </td>
+      <td align="center" width="34%">
+        <img src="docs/assets/trace-waterfall.png" alt="Gate-by-Gate Trace Waterfall" height="290" /><br />
+        <sub><b>Trace Waterfall</b> — Per-gate millisecond breakdown</sub>
+      </td>
+    </tr>
+  </table>
+</div>
 
 ---
 
