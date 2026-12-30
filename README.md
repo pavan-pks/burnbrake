@@ -112,11 +112,21 @@ flowchart LR
 
 ## Setup & Environment
 
+### 2-Line Drop-In (OpenAI SDK)
+```python
+from openai import OpenAI
+
+client = OpenAI(
+    base_url="https://burnbrake.fly.dev/proxy/v1",
+    api_key="bb_live_...",
+)
+```
+
 ### Self-Host Locally (Docker Compose)
 ```bash
 cp .env.example .env
 docker compose up --build
-# Frontend: http://localhost:5173 | Backend API: https://burnbrake.fly.dev (or http://localhost:8000/docs locally)
+# Frontend: http://localhost:5173 | Backend API: http://localhost:8000/docs
 ```
 
 ### Windows Quick Start
