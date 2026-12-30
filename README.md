@@ -24,12 +24,12 @@
 <div align="center">
   <table>
     <tr>
-      <td align="center" width="66%">
+      <td align="center" width="76%">
         <img src="docs/assets/pipeline.png" alt="Interactive Policy Pipeline" width="100%" /><br />
         <sub><b>Interactive Policy Pipeline</b> — 7-node React Flow guardrails per agent</sub>
       </td>
-      <td align="center" width="34%">
-        <img src="docs/assets/trace-waterfall.png" alt="Gate-by-Gate Trace Waterfall" height="290" /><br />
+      <td align="center" width="24%">
+        <img src="docs/assets/trace-waterfall.png" alt="Gate-by-Gate Trace Waterfall" width="100%" /><br />
         <sub><b>Trace Waterfall</b> — Per-gate millisecond breakdown</sub>
       </td>
     </tr>
@@ -41,6 +41,8 @@
 ## Executive Summary
 
 **BurnBrake** is an OpenAI-compatible HTTP proxy (`POST /proxy/v1/chat/completions`) and React/React Flow control plane (`frontend/`) that sits inline between AI applications and upstream LLM providers (OpenAI, Anthropic, Google Gemini, Groq). It solves three recurring agent-billing failures—**runaway retry loops**, **off-scope key misuse**, and **model over-provisioning**—by enforcing deterministic pre-dispatch gates *before* upstream inference is billed, rather than reporting spend post-hoc. Built with FastAPI, LiteLLM, LangGraph, PostgreSQL + `pgvector`, `cryptography` (Fernet), React 18, TypeScript, `@xyflow/react`, and Recharts.
+
+> **Live Demo Access:** The public Vercel app works out of the box without an `X-Operator-Key` (the sandbox leaves `OPERATOR_API_KEY` unset for judge testing; self-hosted deployments can set `OPERATOR_API_KEY` and enter it in the topbar).
 
 ---
 
@@ -63,7 +65,7 @@
 ## Architecture
 
 ```mermaid
-flowchart LR
+flowchart TB
   subgraph DP["Data Plane — Inline Proxy (POST /proxy/v1/chat/completions, stream & non-stream)"]
     C["Caller (bb_live_... or Upstream Key)"] --> V["01 Vault Auth (Fernet + agent_id binding -> 401)"]
     V --> G1["02 Kill Switch (is_paused / circuit_tripped -> 429)"]
