@@ -21,10 +21,8 @@
   </p>
 </div>
 
-<!-- Optional screenshot slots (add files under docs/assets/ to display):
 ![Interactive Policy Pipeline](docs/assets/pipeline.png)
 ![Gate-by-Gate Trace Waterfall](docs/assets/trace-waterfall.png)
--->
 
 ---
 
