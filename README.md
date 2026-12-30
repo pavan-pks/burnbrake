@@ -14,7 +14,7 @@
     <a href="https://burnbrake-coral.vercel.app">Live App (Vercel)</a> ·
     <a href="https://burnbrake.fly.dev">Live API (Fly.io)</a> ·
     <a href="https://burnbrake.fly.dev/docs">Swagger /docs</a> ·
-    <a href="https://youtu.be/eNALtj8Ob4s">Demo Video</a> ·
+    <a href="https://youtu.be/NOKNWn02j6w">Demo Video</a> ·
     <a href="#architecture">Architecture</a> ·
     <a href="#verification--reproducible-benchmarks">Benchmarks &amp; Tests</a> ·
     <a href="#setup--environment">Setup</a>
