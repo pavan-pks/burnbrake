@@ -44,7 +44,7 @@ def _deterministic_fallback_markdown(
 
 ## 5. Recommended Policy Fixes
 1. **Enable Circuit Breaker:** Automatically halt runaway loops after 3 semantically identical calls within 5 minutes.
-2. **Enable Auto-Downgrade:** Route low-complexity tasks to `gemini-3.5-flash-lite` (`$0.15/1M` input, `$0.60/1M` output).
+2. **Enable Auto-Downgrade:** Route low-complexity tasks to `gemini-3.5-flash-lite` (`$0.10/1M` input, `$0.40/1M` output).
 3. Click **Apply Recommended Fixes** to activate both protections immediately.
 """
 

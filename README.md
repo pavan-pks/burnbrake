@@ -51,6 +51,11 @@ A single looping AI agent can burn $400 of your API budget while you grab coffee
 
 **BurnBrake** is an OpenAI-compatible HTTP proxy (`POST /proxy/v1/chat/completions`) and React/React Flow control plane (`frontend/`) that sits inline between AI applications and upstream LLM providers (OpenAI, Anthropic, Google Gemini, Groq). Built with FastAPI, LiteLLM, LangGraph, PostgreSQL + `pgvector`, `cryptography` (Fernet), React 18, TypeScript, `@xyflow/react`, and Recharts.
 
+### How BurnBrake Differs from Incumbents
+- **Helicone / Langfuse:** Observability platforms (post-hoc alerting *after* spend has already been billed).
+- **LiteLLM:** Routing proxy (no deterministic purpose guard, no Fernet virtual-key vault, no visual React Flow policy pipeline).
+- **BurnBrake:** Inline spend circuit breaker + atomic reservation locks (`$0.00` overshoot) + purpose guard.
+
 > **Live Demo Access:** The public Vercel app works out of the box without an `X-Operator-Key` (the sandbox leaves `OPERATOR_API_KEY` unset for judge testing; self-hosted deployments can set `OPERATOR_API_KEY` and enter it in the topbar).
 
 ---
@@ -98,8 +103,9 @@ flowchart TB
 
 ### Honest Trade-Offs & Limitations
 - **Proxy-routed traffic only:** Protects explicit HTTP LLM traffic routed through BurnBrake (`/proxy/v1/chat/completions`), not out-of-band spend made directly against provider keys.
+- **Sync DB driver under heavy concurrency:** Current DB calls use sync `psycopg2` wrapped in `ThreadPoolExecutor`, causing latency to climb under heavy concurrency (`2.94 ms` @ 1T → `~234 ms` @ 50T on a 2-CPU box). Migrating to `asyncpg` is the next scaling milestone.
 - **Single-VM deployment profile:** Tuned for a single 512 MB Fly.io VM (`314.3 MiB` startup RSS, `344.4 MiB` peak under 50-way concurrency); multi-region HA would move `_ReservationTracker` and `_PromptLoopCache` to Redis or PostgreSQL advisory locks.
-- **Deterministic pre-filter scope:** The deterministic gate covers tested injection and off-scope patterns (`55/55`, `0.0%` FP); novel semantic paraphrasing warrants ongoing tuning alongside `pgvector` embeddings.
+- **Deterministic pre-filter scope:** `55/55 (0.0% FP)` on our curated labeled eval set; the deterministic lexical pre-filter can over-block paraphrased on-scope prompts that don't share vocabulary with the purpose string.
 
 ### Known Trade-offs & Production Roadmap
 - Redis / Postgres advisory locks for multi-replica `_ReservationTracker` & `_PromptLoopCache`
@@ -129,8 +135,8 @@ flowchart TB
 | :--- | :--- | :--- | :--- |
 | Backend unit & API | `pytest -q` | **41 passed, 2 skipped** | Uses `InMemoryFakeDB` + mocked `litellm.acompletion`; `test_postgres_integration.py` skips when `TEST_DATABASE_URL` is unset |
 | Real PostgreSQL + `pgvector` | `pytest tests/test_postgres_integration.py -v` | **2 tests** (runs in CI) | Runs against `pgvector/pgvector:pg16` in `.github/workflows/ci.yml` (`postgres-integration` job) |
-| Frontend build & tests | `npm run build && npm test` | **7 passed** | `tsc --noEmit`, `vite build`, and Vitest (`frontend/src/__tests__/App.test.tsx`) |
-| Adversarial gate eval | `python tests/eval_gates.py` | **55 / 55 (100.0% precision/recall, 0.0% FP)** | Purpose Guard (32 cases incl. 12 injection/keyword-stuffing, 0% FP), Loop Cache (15 cases, 0% FP), Frontier Fallback (8 cases) |
+| Frontend build & tests | `npm run build && npm test` | **6 passed** | `tsc --noEmit`, `vite build`, and Vitest (`frontend/src/__tests__/App.test.tsx`) |
+| Adversarial gate eval | `python tests/eval_gates.py` | **55 / 55 (`0.0%` FP on curated eval set)** | Curated labeled eval set: Purpose Guard (32 cases incl. 12 injection/keyword-stuffing; lexical fallback may over-block paraphrased on-scope prompts lacking shared purpose vocabulary), Loop Cache (15 cases), Frontier Fallback (8 cases) |
 | Live Uvicorn scale sweep | `python scripts/bench_scale.py` | **9.67 ms median (`78.0 req/s`), 143.27 ms @ 10T (`66.2 req/s`), `$0.00` overshoot, 0 leaks** | 1→50 concurrent `httpx.AsyncClient` requests against live local Uvicorn (`314.3 MiB` startup RSS, `344.4 MiB` peak on 512 MB VM) |
 | In-process proxy benchmark | `python tests/benchmark_proxy.py` | **11.19 ms median block, 84.3% spend saved** | 50 requests (30 loop), `27` blocked (`429`), `20` downgraded (`200`), `12.44 ms` p95 block |
 | Stress & failure-mode suite | `python tests/stress_test.py` | **5 / 5 PASS** | 20-thread burst (`$0.00` overshoot), 50x 200 vs 50x 403/429 latency, loop fuzzing (0% FP), streaming TTFT & abort, `fail_mode` (`open`->`200`, `closed`->`503`) |

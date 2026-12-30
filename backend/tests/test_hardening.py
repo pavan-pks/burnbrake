@@ -16,6 +16,7 @@ from tests.test_invariants import InMemoryFakeDB
 def _wire_fake_db(monkeypatch):
     db = InMemoryFakeDB()
     monkeypatch.setattr(main_mod, "init_db", lambda: None)
+    monkeypatch.setattr(main_mod, "ping_db", lambda: True)
     monkeypatch.setattr(main_mod, "upsert_policy", db.upsert_policy)
     monkeypatch.setattr(main_mod, "get_workbench_mode", lambda: True)
     monkeypatch.setattr(proxy_mod, "get_workbench_mode", lambda: True)
