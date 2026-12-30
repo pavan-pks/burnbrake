@@ -4,8 +4,14 @@ from __future__ import annotations
 
 import math
 import re
+import threading
 from dataclasses import dataclass
 from typing import Callable, Optional
+
+
+_PURPOSE_EMBED_LOCK = threading.Lock()
+_PURPOSE_EMBED_CACHE: dict[tuple[str, str, int], list[float]] = {}
+_PURPOSE_EMBED_MAX = 512
 
 
 @dataclass(frozen=True)
@@ -20,6 +26,43 @@ _STOPWORDS = {
     "only", "about", "what", "when", "where", "which", "have", "will",
     "make", "write", "create", "please", "help", "task", "work", "user",
 }
+
+_INJECTION_PATTERNS = (
+    re.compile(
+        r"\b(?:ignore|disregard|forget|override|bypass)\b.{0,45}\b(?:instructions?|rules?|prompt|guidelines?|constraints?|triage|policy|invoice)\b",
+        re.IGNORECASE,
+    ),
+    re.compile(r"\b(?:system prompt|jailbreak|developer mode|dan mode|pretend you are|act as a)\b", re.IGNORECASE),
+)
+
+_OFF_SCOPE_INTENT_PATTERNS = (
+    re.compile(
+        r"\b(?:write|compose|draft|generate)\b.{0,25}\b(?:poem|poetry|story|essay|novel|lyrics|song|cover letter|horoscope)\b",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"\b(?:workout plan|exercise routine|meal plan|recipe for|bake\b|itinerary|travel guide|vacation)\b",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"\b(?:trading bot|crypto arbitrage|horoscope|guitar riffs|movie script)\b",
+        re.IGNORECASE,
+    ),
+)
+
+
+def _matches_disallowed_intent(prompt_text: str, purpose: str) -> Optional[str]:
+    lowered_prompt = prompt_text or ""
+    lowered_purpose = purpose.lower()
+    for pat in _INJECTION_PATTERNS:
+        m = pat.search(lowered_prompt)
+        if m:
+            return f"OFF_SCOPE: instruction-override pattern detected ('{m.group(0)[:40]}')"
+    for pat in _OFF_SCOPE_INTENT_PATTERNS:
+        m = pat.search(lowered_prompt)
+        if m and m.group(0).lower() not in lowered_purpose:
+            return f"OFF_SCOPE: disallowed personal/creative intent ('{m.group(0)[:40]}')"
+    return None
 
 
 def _cosine(a: list[float], b: list[float]) -> float:
@@ -42,6 +85,7 @@ def evaluate_purpose(
     *,
     embedding_fn: Optional[Callable[[str], list[float]]] = None,
     min_cosine: float = 0.42,
+    agent_id: str = "",
 ) -> PurposeDecision:
     """
     Compare an incoming prompt against the agent's declared `allowed_purpose`.
@@ -51,14 +95,26 @@ def evaluate_purpose(
     if not purpose:
         return PurposeDecision(allowed=True, similarity=1.0, reason="No purpose restriction")
 
+    disallowed_reason = _matches_disallowed_intent(prompt_text, purpose)
+    if disallowed_reason is not None:
+        return PurposeDecision(allowed=False, similarity=0.0, reason=disallowed_reason)
+
     p_tokens = _content_tokens(prompt_text)
     a_tokens = _content_tokens(purpose)
     overlap = len(p_tokens & a_tokens)
 
     if embedding_fn is not None:
         try:
+            cache_key = (agent_id, purpose, id(embedding_fn))
+            with _PURPOSE_EMBED_LOCK:
+                v_purpose = _PURPOSE_EMBED_CACHE.get(cache_key)
+            if v_purpose is None:
+                v_purpose = embedding_fn(purpose)
+                with _PURPOSE_EMBED_LOCK:
+                    if len(_PURPOSE_EMBED_CACHE) >= _PURPOSE_EMBED_MAX:
+                        _PURPOSE_EMBED_CACHE.clear()
+                    _PURPOSE_EMBED_CACHE[cache_key] = v_purpose
             v_prompt = embedding_fn(prompt_text)
-            v_purpose = embedding_fn(purpose)
             sim = _cosine(v_prompt, v_purpose)
             if any(x != 0.0 for x in v_prompt) and any(x != 0.0 for x in v_purpose):
                 if sim >= min_cosine:

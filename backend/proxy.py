@@ -29,11 +29,15 @@ from database import (
     count_recent_similar_calls,
     get_agent_spend,
     get_policy,
+    get_pre_dispatch_state,
     get_workbench_mode,
     increment_blocked_calls,
     insert_call,
     trip_circuit_policy,
 )
+_db_get_policy = get_policy
+_db_get_agent_spend = get_agent_spend
+_db_count_calls_last_minute = count_calls_last_minute
 from embeddings import get_embedding
 from events import broker
 
@@ -47,9 +51,18 @@ class _ReservationTracker:
     """Thread-safe in-flight budget and RPM reservation tracker."""
 
     def __init__(self) -> None:
-        self._lock = threading.Lock()
+        self._meta_lock = threading.Lock()
+        self._agent_locks: dict[str, threading.Lock] = {}
         self._reserved_spend: dict[str, float] = {}
         self._in_flight_calls: dict[str, int] = {}
+
+    def _lock_for(self, agent_id: str) -> threading.Lock:
+        with self._meta_lock:
+            lock = self._agent_locks.get(agent_id)
+            if lock is None:
+                lock = threading.Lock()
+                self._agent_locks[agent_id] = lock
+            return lock
 
     def try_reserve(
         self,
@@ -60,7 +73,7 @@ class _ReservationTracker:
         rate_limit_rpm: int,
         reserved_cost: float,
     ) -> Optional[str]:
-        with self._lock:
+        with self._lock_for(agent_id):
             in_flight_spend = self._reserved_spend.get(agent_id, 0.0)
             in_flight_cnt = self._in_flight_calls.get(agent_id, 0)
 
@@ -75,8 +88,55 @@ class _ReservationTracker:
             self._in_flight_calls[agent_id] = in_flight_cnt + 1
             return None
 
+    def reserve_from_state(
+        self,
+        agent_id: str,
+        read_state_fn: Callable[[], tuple[float, int]],
+        budget_limit: float,
+        rate_limit_rpm: int,
+        reserved_cost: float,
+    ) -> Optional[str]:
+        with self._lock_for(agent_id):
+            current_db_spend, current_db_rpm = read_state_fn()
+            in_flight_spend = self._reserved_spend.get(agent_id, 0.0)
+            in_flight_cnt = self._in_flight_calls.get(agent_id, 0)
+
+            if (current_db_spend + in_flight_spend) >= budget_limit or (
+                current_db_spend + in_flight_spend + reserved_cost
+            ) > budget_limit:
+                return "Agent budget cap exceeded"
+            if (current_db_rpm + in_flight_cnt) >= rate_limit_rpm:
+                return "Rate limit exceeded (RPM)"
+
+            self._reserved_spend[agent_id] = in_flight_spend + reserved_cost
+            self._in_flight_calls[agent_id] = in_flight_cnt + 1
+            return None
+
+    def settle_and_release(
+        self,
+        agent_id: str,
+        reserved_cost: float,
+        persist_fn: Optional[Callable[[], None]] = None,
+    ) -> None:
+        with self._lock_for(agent_id):
+            try:
+                if persist_fn is not None:
+                    persist_fn()
+            finally:
+                if reserved_cost > 0:
+                    new_spend = max(0.0, self._reserved_spend.get(agent_id, 0.0) - reserved_cost)
+                    new_cnt = max(0, self._in_flight_calls.get(agent_id, 0) - 1)
+                    if new_spend == 0.0:
+                        self._reserved_spend.pop(agent_id, None)
+                    else:
+                        self._reserved_spend[agent_id] = new_spend
+                    if new_cnt == 0:
+                        self._in_flight_calls.pop(agent_id, None)
+                    else:
+                        self._in_flight_calls[agent_id] = new_cnt
+
     def release(self, agent_id: str, reserved_cost: float) -> None:
-        with self._lock:
+        with self._lock_for(agent_id):
             new_spend = max(0.0, self._reserved_spend.get(agent_id, 0.0) - reserved_cost)
             new_cnt = max(0, self._in_flight_calls.get(agent_id, 0) - 1)
             if new_spend == 0.0:
@@ -307,35 +367,46 @@ def _log_and_check_circuit(
     would_have_blocked: bool = False,
     block_reason: str = "",
     gate_timings: Optional[dict[str, Any]] = None,
+    release_reservation_cost: float = 0.0,
 ) -> None:
-    """Embed prompt, persist call, and trip circuit breaker at >= 3 similar calls in 5 minutes."""
+    """Embed prompt, persist call atomically with reservation release, and trip circuit breaker."""
+    released = False
     try:
         embedding = embedding_override if embedding_override is not None else get_embedding(prompt_text)
-        insert_call(
-            {
-                "run_id": run_id,
-                "agent_id": agent_id,
-                "task_id": task_id,
-                "prompt": prompt_text,
-                "response": response_text,
-                "model": effective_model,
-                "requested_model": requested_model,
-                "served_model": served_model,
-                "pricing_simulated": pricing_simulated,
-                "tokens_in": tokens_in,
-                "tokens_out": tokens_out,
-                "cost_usd": cost_usd,
-                "unprotected_cost_usd": unprotected_cost_usd,
-                "saved_usd": saved_usd,
-                "is_blocked": False,
-                "block_reason": block_reason,
-                "would_have_blocked": would_have_blocked,
-                "gate_timings": gate_timings,
-                "latency_ms": latency_ms,
-                "embedding": embedding,
-                "timestamp": timestamp,
-            }
+
+        def _persist() -> None:
+            insert_call(
+                {
+                    "run_id": run_id,
+                    "agent_id": agent_id,
+                    "task_id": task_id,
+                    "prompt": prompt_text,
+                    "response": response_text,
+                    "model": effective_model,
+                    "requested_model": requested_model,
+                    "served_model": served_model,
+                    "pricing_simulated": pricing_simulated,
+                    "tokens_in": tokens_in,
+                    "tokens_out": tokens_out,
+                    "cost_usd": cost_usd,
+                    "unprotected_cost_usd": unprotected_cost_usd,
+                    "saved_usd": saved_usd,
+                    "is_blocked": False,
+                    "block_reason": block_reason,
+                    "would_have_blocked": would_have_blocked,
+                    "gate_timings": gate_timings,
+                    "latency_ms": latency_ms,
+                    "embedding": embedding,
+                    "timestamp": timestamp,
+                }
+            )
+
+        _reservations.settle_and_release(
+            agent_id,
+            release_reservation_cost,
+            persist_fn=_persist,
         )
+        released = True
         if breaker_enabled:
             similar_count = count_recent_similar_calls(
                 agent_id, embedding, minutes=5, reference_timestamp=timestamp
@@ -343,6 +414,8 @@ def _log_and_check_circuit(
             if similar_count >= 3:
                 trip_circuit_policy(agent_id, run_id=run_id)
     except Exception as exc:
+        if not released and release_reservation_cost > 0:
+            _reservations.release(agent_id, release_reservation_cost)
         logger.warning("Failed to log call/circuit state for %s: %s", agent_id, exc)
 
 
@@ -538,8 +611,23 @@ def _run_pre_dispatch_gates(
         }
 
     ks_start = time.perf_counter_ns()
+    batched_spend: Optional[float] = None
+    batched_rpm: Optional[int] = None
     try:
-        policy = _run_with_timeout(lambda: get_policy(agent_id), INTERNAL_GATE_TIMEOUT_SECONDS)
+        if (
+            get_policy is _db_get_policy
+            and get_agent_spend is _db_get_agent_spend
+            and count_calls_last_minute is _db_count_calls_last_minute
+        ):
+            state = _run_with_timeout(
+                lambda: get_pre_dispatch_state(agent_id, reference_timestamp=timestamp),
+                INTERNAL_GATE_TIMEOUT_SECONDS,
+            )
+            policy = state["policy"]
+            batched_spend = float(state["spend_usd"])
+            batched_rpm = int(state["rpm_count"])
+        else:
+            policy = _run_with_timeout(lambda: get_policy(agent_id), INTERNAL_GATE_TIMEOUT_SECONDS)
     except Exception as exc:
         gate_timings["kill_switch"] = {
             "ms": round((time.perf_counter_ns() - ks_start) / 1_000_000, 2),
@@ -613,6 +701,7 @@ def _run_pre_dispatch_gates(
                         if embedding_override is not None
                         else get_embedding
                     ),
+                    agent_id=agent_id,
                 ),
                 INTERNAL_GATE_TIMEOUT_SECONDS,
             )
@@ -692,16 +781,20 @@ def _run_pre_dispatch_gates(
         budget_limit = float(policy.get("budget_limit_usd", 1.0))
         rate_limit_rpm = int(policy.get("rate_limit_rpm", 30))
 
-        db_spend = _run_with_timeout(lambda: get_agent_spend(agent_id), INTERNAL_GATE_TIMEOUT_SECONDS)
-        db_rpm = _run_with_timeout(
-            lambda: count_calls_last_minute(agent_id, reference_timestamp=timestamp),
-            INTERNAL_GATE_TIMEOUT_SECONDS,
-        )
-        rejection = _reservations.try_reserve(
+        def _read_spend_rpm() -> tuple[float, int]:
+            if batched_spend is not None and batched_rpm is not None:
+                return batched_spend, batched_rpm
+            s = _run_with_timeout(lambda: get_agent_spend(agent_id), INTERNAL_GATE_TIMEOUT_SECONDS)
+            r = _run_with_timeout(
+                lambda: count_calls_last_minute(agent_id, reference_timestamp=timestamp),
+                INTERNAL_GATE_TIMEOUT_SECONDS,
+            )
+            return s, r
+
+        rejection = _reservations.reserve_from_state(
             agent_id=agent_id,
-            current_db_spend=db_spend,
+            read_state_fn=_read_spend_rpm,
             budget_limit=budget_limit,
-            current_db_rpm=db_rpm,
             rate_limit_rpm=rate_limit_rpm,
             reserved_cost=reserved_cost,
         )
@@ -827,6 +920,8 @@ async def evaluate_policy_and_dispatch(
                     caller_api_key=caller_api_key,
                 )
     except Exception as exc:
+        if guardrails_on and reserved_cost > 0:
+            _reservations.release(agent_id, reserved_cost)
         logger.warning("Upstream provider failure for %s (%s): %s", agent_id, effective_model, exc)
         raw_status = getattr(exc, "status_code", None)
         status = int(raw_status) if isinstance(raw_status, int) and 400 <= raw_status < 600 else 502
@@ -839,9 +934,6 @@ async def evaluate_policy_and_dispatch(
             ),
             {"outcome": "upstream_error", "reason": str(exc)},
         )
-    finally:
-        if guardrails_on and reserved_cost > 0:
-            _reservations.release(agent_id, reserved_cost)
 
     measured_latency_ms = int((time.perf_counter_ns() - start_ns) / 1_000_000)
     latency_ms = int(latency_override_ms) if latency_override_ms is not None else measured_latency_ms
@@ -896,6 +988,7 @@ async def evaluate_policy_and_dispatch(
             would_have_blocked=gate_meta["would_have_blocked"],
             block_reason=gate_meta["reason"],
             gate_timings=gate_meta["gate_timings"],
+            release_reservation_cost=reserved_cost if guardrails_on else 0.0,
         )
     else:
         _log_and_check_circuit(
@@ -920,6 +1013,7 @@ async def evaluate_policy_and_dispatch(
             would_have_blocked=gate_meta["would_have_blocked"],
             block_reason=gate_meta["reason"],
             gate_timings=gate_meta["gate_timings"],
+            release_reservation_cost=reserved_cost if guardrails_on else 0.0,
         )
 
     event_type = "downgraded" if downgraded else "call"
@@ -1054,9 +1148,10 @@ async def _stream_completion(
             yield f"data: {json.dumps(err_payload)}\n\n"
             yield "data: [DONE]\n\n"
         finally:
-            if guardrails_on and reserved_cost > 0:
-                _reservations.release(agent_id, reserved_cost)
-            if not stream_failed:
+            if stream_failed:
+                if guardrails_on and reserved_cost > 0:
+                    _reservations.release(agent_id, reserved_cost)
+            else:
                 latency_ms = int((time.perf_counter_ns() - start_ns) / 1_000_000)
                 full_text = "".join(chunks_text)
                 t_in = tokens_in or max(1, len(prompt_text.split()))
@@ -1089,6 +1184,7 @@ async def _stream_completion(
                     would_have_blocked=gate_meta["would_have_blocked"],
                     block_reason=gate_meta["reason"],
                     gate_timings=gate_meta["gate_timings"],
+                    release_reservation_cost=reserved_cost if guardrails_on else 0.0,
                 )
                 broker.publish(
                     {

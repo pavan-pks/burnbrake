@@ -18,7 +18,6 @@ from pydantic import BaseModel, Field
 
 litellm.drop_params = True
 
-from agents.schemas import BurnBrakeState
 from database import (
     apply_fix_policy,
     get_all_agents,
@@ -35,7 +34,6 @@ from database import (
     upsert_policy,
 )
 from events import broker
-from graph import audit_graph
 from proxy import router as proxy_router
 from victim_agent import (
     get_continuous_status,
@@ -316,6 +314,9 @@ async def api_demo_reset():
 
 @app.post("/api/audit", dependencies=[Depends(require_operator_key)])
 def api_audit(body: AuditRequest):
+    from agents.schemas import BurnBrakeState
+    from graph import audit_graph
+
     started = time.perf_counter()
     initial_state = BurnBrakeState(
         agent_id=body.agent_id,
