@@ -39,8 +39,7 @@ def _setup_security_env(monkeypatch):
         monkeypatch.setattr(mod, f"{attr_prefix}resolve_virtual_key", store.resolve_virtual_key)
 
     proxy_mod._loop_cache._hits.clear()
-    proxy_mod._reservations._reserved_spend.clear()
-    proxy_mod._reservations._in_flight_calls.clear()
+    proxy_mod._reservations.clear()
     return db, store
 
 

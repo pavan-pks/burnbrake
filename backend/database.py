@@ -195,14 +195,14 @@ def insert_call(call_data: dict[str, Any]) -> int:
             model, requested_model, served_model, pricing_simulated,
             tokens_in, tokens_out, cost_usd, unprotected_cost_usd, saved_usd, is_blocked, block_reason,
             would_have_blocked, gate_timings,
-            latency_ms, embedding, timestamp
+            latency_ms, embedding, timestamp, completion_state
         )
         VALUES (
             %s, %s, %s, %s, %s,
             %s, %s, %s, %s,
             %s, %s, %s, %s, %s, %s, %s,
             %s, %s::jsonb,
-            %s, %s::vector, COALESCE(%s::timestamptz, NOW())
+            %s, %s::vector, COALESCE(%s::timestamptz, NOW()), %s
         )
         RETURNING id;
     """
@@ -238,6 +238,7 @@ def insert_call(call_data: dict[str, Any]) -> int:
         int(call_data.get("latency_ms", 0)),
         vector_literal,
         call_data.get("timestamp"),
+        str(call_data.get("completion_state") or "completed"),
     )
     with get_connection() as conn:
         with conn.cursor() as cur:
@@ -528,7 +529,8 @@ def get_all_calls(limit: int = 30, include_prompts: bool = True) -> list[dict[st
                     COALESCE(would_have_blocked, FALSE) AS would_have_blocked,
                     {timings_col},
                     latency_ms,
-                    timestamp
+                    timestamp,
+                    COALESCE(completion_state, 'completed') AS completion_state
                 FROM llm_calls
                 ORDER BY timestamp DESC, id DESC
                 LIMIT %s;
@@ -559,6 +561,7 @@ def get_all_calls(limit: int = 30, include_prompts: bool = True) -> list[dict[st
             "gate_timings": r["gate_timings"] if isinstance(r["gate_timings"], dict) else None,
             "latency_ms": int(r["latency_ms"] or 0),
             "timestamp": r["timestamp"].isoformat() if r["timestamp"] else "",
+            "completion_state": str(r["completion_state"] or "completed"),
         }
         for r in rows
     ]
@@ -576,6 +579,7 @@ def get_redundant_pairs(agent_id: str, lookback_hours: int = 24) -> list[dict[st
             FROM llm_calls
             WHERE agent_id = %s
               AND COALESCE(is_blocked, FALSE) = FALSE
+              AND COALESCE(completion_state, 'completed') = 'completed'
               AND timestamp >= NOW() - (%s * INTERVAL '1 hour')
               AND embedding IS NOT NULL
             ORDER BY id DESC
@@ -634,7 +638,8 @@ def get_calls_for_agent(agent_id: str, lookback_hours: int = 24) -> list[dict[st
                     COALESCE(would_have_blocked, FALSE) AS would_have_blocked,
                     gate_timings,
                     latency_ms,
-                    timestamp
+                    timestamp,
+                    COALESCE(completion_state, 'completed') AS completion_state
                 FROM llm_calls
                 WHERE agent_id = %s
                   AND timestamp >= NOW() - (%s * INTERVAL '1 hour')
@@ -665,6 +670,7 @@ def get_calls_for_agent(agent_id: str, lookback_hours: int = 24) -> list[dict[st
             "gate_timings": r["gate_timings"] if isinstance(r["gate_timings"], dict) else None,
             "latency_ms": int(r["latency_ms"] or 0),
             "timestamp": r["timestamp"].isoformat() if r["timestamp"] else "",
+            "completion_state": str(r["completion_state"] or "completed"),
         }
         for r in rows
     ]
@@ -689,6 +695,7 @@ def count_recent_similar_calls(
         FROM llm_calls
         WHERE agent_id = %s
           AND COALESCE(is_blocked, FALSE) = FALSE
+          AND COALESCE(completion_state, 'completed') = 'completed'
           AND timestamp >= COALESCE(%s::timestamptz, NOW()) - (%s * INTERVAL '1 minute')
           AND timestamp <= COALESCE(%s::timestamptz, NOW())
           AND embedding IS NOT NULL

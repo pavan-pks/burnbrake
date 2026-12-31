@@ -1,3 +1,4 @@
+import asyncio
 import concurrent.futures
 import json
 import logging
@@ -5,6 +6,7 @@ import os
 import threading
 import time
 import uuid
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Awaitable, Callable, Optional, Union
 
@@ -47,14 +49,24 @@ CHEAP_KEYWORDS = ("mini", "flash", "lite", "haiku", "8b", "instant")
 DEMO_PLACEHOLDER_KEYS = {"", "demo", "burnbrake", "test", "sk-demo", "dummy", "none", "null"}
 
 
+RESERVATION_TTL_S = float(os.getenv("BURNBRAKE_RESERVATION_TTL_S", "120.0"))
+
+
+@dataclass(frozen=True)
+class Reservation:
+    token: str
+    agent_id: str
+    cost: float
+    expires_at: float
+
+
 class _ReservationTracker:
-    """Thread-safe in-flight budget and RPM reservation tracker."""
+    """Thread-safe in-flight budget and RPM reservation tracker with TTL leases."""
 
     def __init__(self) -> None:
         self._meta_lock = threading.Lock()
         self._agent_locks: dict[str, threading.Lock] = {}
-        self._reserved_spend: dict[str, float] = {}
-        self._in_flight_calls: dict[str, int] = {}
+        self._leases: dict[str, dict[str, Reservation]] = {}
 
     def _lock_for(self, agent_id: str) -> threading.Lock:
         with self._meta_lock:
@@ -63,6 +75,76 @@ class _ReservationTracker:
                 lock = threading.Lock()
                 self._agent_locks[agent_id] = lock
             return lock
+
+    @property
+    def _in_flight_calls(self) -> dict[str, int]:
+        now_ts = time.monotonic()
+        with self._meta_lock:
+            agent_ids = list(self._leases.keys())
+        counts: dict[str, int] = {}
+        for aid in agent_ids:
+            with self._lock_for(aid):
+                active = [r for r in self._leases.get(aid, {}).values() if r.expires_at > now_ts]
+                if active:
+                    counts[aid] = len(active)
+        return counts
+
+    def clear(self) -> None:
+        with self._meta_lock:
+            agent_ids = list(self._leases.keys())
+        for aid in agent_ids:
+            with self._lock_for(aid):
+                self._leases.pop(aid, None)
+
+    def _active_totals_unlocked(self, agent_id: str, now_ts: float) -> tuple[float, int]:
+        agent_leases = self._leases.get(agent_id)
+        if not agent_leases:
+            return 0.0, 0
+        expired = [tok for tok, res in agent_leases.items() if res.expires_at <= now_ts]
+        for tok in expired:
+            res = agent_leases.pop(tok, None)
+            if res is not None:
+                logger.warning(
+                    "Reclaimed expired reservation on admission agent=%s token=%s cost_usd=%.6f",
+                    agent_id,
+                    res.token,
+                    res.cost,
+                )
+        if not agent_leases:
+            self._leases.pop(agent_id, None)
+            return 0.0, 0
+        return sum(r.cost for r in agent_leases.values()), len(agent_leases)
+
+    def reserve(
+        self,
+        agent_id: str,
+        read_state_fn: Callable[[], tuple[float, int]],
+        budget_limit: float,
+        rate_limit_rpm: int,
+        reserved_cost: float,
+        ttl_s: Optional[float] = None,
+    ) -> tuple[Optional[str], Optional[Reservation]]:
+        ttl = float(RESERVATION_TTL_S if ttl_s is None else ttl_s)
+        with self._lock_for(agent_id):
+            now_ts = time.monotonic()
+            current_db_spend, current_db_rpm = read_state_fn()
+            in_flight_spend, in_flight_cnt = self._active_totals_unlocked(agent_id, now_ts)
+
+            if (current_db_spend + in_flight_spend) >= budget_limit or (
+                current_db_spend + in_flight_spend + reserved_cost
+            ) > budget_limit:
+                return "Agent budget cap exceeded", None
+            if (current_db_rpm + in_flight_cnt) >= rate_limit_rpm:
+                return "Rate limit exceeded (RPM)", None
+
+            handle = Reservation(
+                token=uuid.uuid4().hex,
+                agent_id=agent_id,
+                cost=float(reserved_cost),
+                expires_at=now_ts + max(0.0, ttl),
+            )
+            self._leases.setdefault(agent_id, {})[handle.token] = handle
+            return None, handle
 
     def try_reserve(
         self,
@@ -73,80 +155,87 @@ class _ReservationTracker:
         rate_limit_rpm: int,
         reserved_cost: float,
     ) -> Optional[str]:
-        with self._lock_for(agent_id):
-            in_flight_spend = self._reserved_spend.get(agent_id, 0.0)
-            in_flight_cnt = self._in_flight_calls.get(agent_id, 0)
+        rejection, _ = self.reserve(
+            agent_id=agent_id,
+            read_state_fn=lambda: (current_db_spend, current_db_rpm),
+            budget_limit=budget_limit,
+            rate_limit_rpm=rate_limit_rpm,
+            reserved_cost=reserved_cost,
+        )
+        return rejection
 
-            if (current_db_spend + in_flight_spend) >= budget_limit or (
-                current_db_spend + in_flight_spend + reserved_cost
-            ) > budget_limit:
-                return "Agent budget cap exceeded"
-            if (current_db_rpm + in_flight_cnt) >= rate_limit_rpm:
-                return "Rate limit exceeded (RPM)"
-
-            self._reserved_spend[agent_id] = in_flight_spend + reserved_cost
-            self._in_flight_calls[agent_id] = in_flight_cnt + 1
-            return None
-
-    def reserve_from_state(
+    def settle(
         self,
-        agent_id: str,
-        read_state_fn: Callable[[], tuple[float, int]],
-        budget_limit: float,
-        rate_limit_rpm: int,
-        reserved_cost: float,
-    ) -> Optional[str]:
-        with self._lock_for(agent_id):
-            current_db_spend, current_db_rpm = read_state_fn()
-            in_flight_spend = self._reserved_spend.get(agent_id, 0.0)
-            in_flight_cnt = self._in_flight_calls.get(agent_id, 0)
-
-            if (current_db_spend + in_flight_spend) >= budget_limit or (
-                current_db_spend + in_flight_spend + reserved_cost
-            ) > budget_limit:
-                return "Agent budget cap exceeded"
-            if (current_db_rpm + in_flight_cnt) >= rate_limit_rpm:
-                return "Rate limit exceeded (RPM)"
-
-            self._reserved_spend[agent_id] = in_flight_spend + reserved_cost
-            self._in_flight_calls[agent_id] = in_flight_cnt + 1
-            return None
-
-    def settle_and_release(
-        self,
-        agent_id: str,
-        reserved_cost: float,
+        handle: Optional[Reservation],
         persist_fn: Optional[Callable[[], None]] = None,
-    ) -> None:
-        with self._lock_for(agent_id):
-            try:
-                if persist_fn is not None:
-                    persist_fn()
-            finally:
-                if reserved_cost > 0:
-                    new_spend = max(0.0, self._reserved_spend.get(agent_id, 0.0) - reserved_cost)
-                    new_cnt = max(0, self._in_flight_calls.get(agent_id, 0) - 1)
-                    if new_spend == 0.0:
-                        self._reserved_spend.pop(agent_id, None)
-                    else:
-                        self._reserved_spend[agent_id] = new_spend
-                    if new_cnt == 0:
-                        self._in_flight_calls.pop(agent_id, None)
-                    else:
-                        self._in_flight_calls[agent_id] = new_cnt
+    ) -> bool:
+        if handle is None:
+            if persist_fn is not None:
+                persist_fn()
+            return False
+        with self._lock_for(handle.agent_id):
+            agent_leases = self._leases.get(handle.agent_id)
+            popped = agent_leases.pop(handle.token, None) if agent_leases is not None else None
+            if agent_leases is not None and not agent_leases:
+                self._leases.pop(handle.agent_id, None)
+            if popped is None:
+                return False
+            if persist_fn is not None:
+                persist_fn()
+            return True
 
-    def release(self, agent_id: str, reserved_cost: float) -> None:
-        with self._lock_for(agent_id):
-            new_spend = max(0.0, self._reserved_spend.get(agent_id, 0.0) - reserved_cost)
-            new_cnt = max(0, self._in_flight_calls.get(agent_id, 0) - 1)
-            if new_spend == 0.0:
-                self._reserved_spend.pop(agent_id, None)
-            else:
-                self._reserved_spend[agent_id] = new_spend
-            if new_cnt == 0:
-                self._in_flight_calls.pop(agent_id, None)
-            else:
-                self._in_flight_calls[agent_id] = new_cnt
+    def release(self, handle: Optional[Reservation]) -> bool:
+        if handle is None:
+            return False
+        with self._lock_for(handle.agent_id):
+            agent_leases = self._leases.get(handle.agent_id)
+            popped = agent_leases.pop(handle.token, None) if agent_leases is not None else None
+            if agent_leases is not None and not agent_leases:
+                self._leases.pop(handle.agent_id, None)
+            return popped is not None
+
+    def sweep_expired(self, now: Optional[float] = None) -> int:
+        now_ts = time.monotonic() if now is None else float(now)
+        with self._meta_lock:
+            agent_ids = list(self._leases.keys())
+        reclaimed = 0
+        for aid in agent_ids:
+            with self._lock_for(aid):
+                agent_leases = self._leases.get(aid)
+                if not agent_leases:
+                    continue
+                expired_tokens = [tok for tok, res in agent_leases.items() if res.expires_at <= now_ts]
+                for tok in expired_tokens:
+                    res = agent_leases.pop(tok, None)
+                    if res is not None:
+                        reclaimed += 1
+                        logger.warning(
+                            "Reclaimed expired reservation agent=%s token=%s cost_usd=%.6f",
+                            aid,
+                            res.token,
+                            res.cost,
+                        )
+                if not agent_leases:
+                    self._leases.pop(aid, None)
+        return reclaimed
+
+    def snapshot(self, now: Optional[float] = None) -> dict[str, dict[str, Any]]:
+        now_ts = time.monotonic() if now is None else float(now)
+        ttl = float(RESERVATION_TTL_S)
+        with self._meta_lock:
+            agent_ids = list(self._leases.keys())
+        out: dict[str, dict[str, Any]] = {}
+        for aid in agent_ids:
+            with self._lock_for(aid):
+                active = [r for r in self._leases.get(aid, {}).values() if r.expires_at > now_ts]
+                if active:
+                    oldest_age_s = max(0.0, now_ts - min(r.expires_at - ttl for r in active))
+                    out[aid] = {
+                        "count": len(active),
+                        "reserved_usd": round(sum(r.cost for r in active), 6),
+                        "oldest_age_s": round(oldest_age_s, 3),
+                    }
+        return out
 
 
 _reservations = _ReservationTracker()
@@ -367,7 +456,8 @@ def _log_and_check_circuit(
     would_have_blocked: bool = False,
     block_reason: str = "",
     gate_timings: Optional[dict[str, Any]] = None,
-    release_reservation_cost: float = 0.0,
+    release_reservation_handle: Optional[Reservation] = None,
+    completion_state: str = "completed",
 ) -> None:
     """Embed prompt, persist call atomically with reservation release, and trip circuit breaker."""
     released = False
@@ -398,24 +488,21 @@ def _log_and_check_circuit(
                     "latency_ms": latency_ms,
                     "embedding": embedding,
                     "timestamp": timestamp,
+                    "completion_state": completion_state,
                 }
             )
 
-        _reservations.settle_and_release(
-            agent_id,
-            release_reservation_cost,
-            persist_fn=_persist,
-        )
+        _reservations.settle(release_reservation_handle, persist_fn=_persist)
         released = True
-        if breaker_enabled:
+        if breaker_enabled and completion_state == "completed":
             similar_count = count_recent_similar_calls(
                 agent_id, embedding, minutes=5, reference_timestamp=timestamp
             )
             if similar_count >= 3:
                 trip_circuit_policy(agent_id, run_id=run_id)
     except Exception as exc:
-        if not released and release_reservation_cost > 0:
-            _reservations.release(agent_id, release_reservation_cost)
+        if not released and release_reservation_handle is not None:
+            _reservations.release(release_reservation_handle)
         logger.warning("Failed to log call/circuit state for %s: %s", agent_id, exc)
 
 
@@ -600,6 +687,8 @@ def _run_pre_dispatch_gates(
         )
         return status_code, _openai_error(error_msg, err_type=err_type, code=code), {"outcome": "blocked", "reason": reason}
 
+    reservation_handle: Optional[Reservation] = None
+
     def _build_meta(breaker_flag: bool = False) -> dict[str, Any]:
         return {
             "enforcement_mode": enforcement_mode,
@@ -608,6 +697,7 @@ def _run_pre_dispatch_gates(
             "reason": shadow_reason or fail_open_reason,
             "gate_timings": gate_timings,
             "breaker_enabled": breaker_flag,
+            "reservation_handle": reservation_handle,
         }
 
     ks_start = time.perf_counter_ns()
@@ -791,7 +881,7 @@ def _run_pre_dispatch_gates(
             )
             return s, r
 
-        rejection = _reservations.reserve_from_state(
+        rejection, reservation_handle = _reservations.reserve(
             agent_id=agent_id,
             read_state_fn=_read_spend_rpm,
             budget_limit=budget_limit,
@@ -806,9 +896,10 @@ def _run_pre_dispatch_gates(
                 would_have_blocked = True
                 shadow_reason = shadow_reason or f"WOULD_BLOCK_429: {reason}"
                 gate_timings["loop_cap"]["result"] = "WOULD BLOCK"
-                if reserved_cost > 0:
-                    _reservations.release(agent_id, reserved_cost)
-                    reserved_cost = 0.0
+                if reservation_handle is not None:
+                    _reservations.release(reservation_handle)
+                    reservation_handle = None
+                reserved_cost = 0.0
             else:
                 gate_timings["loop_cap"]["result"] = "BLOCK 429"
                 return _emit_block(reason, rejection, code=code), body.model, False, 0.0, breaker_enabled, _build_meta(breaker_enabled)
@@ -882,6 +973,11 @@ async def evaluate_policy_and_dispatch(
     if blocked is not None:
         return blocked
 
+    reservation_handle: Optional[Reservation] = (
+        gate_meta.get("reservation_handle") if guardrails_on else None
+    )
+    handed_off = False
+
     litellm_messages = [m.model_dump(exclude_none=True) for m in body.messages]
     if not litellm_messages:
         litellm_messages = [{"role": "user", "content": "Hello"}]
@@ -890,28 +986,10 @@ async def evaluate_policy_and_dispatch(
     downgraded_attempt_cost = 0.0
     start_ns = time.perf_counter_ns()
     try:
-        if provider_fn is not None:
-            provider_result = await provider_fn(litellm_messages, body.max_tokens)
-        else:
-            provider_result = await _default_litellm_provider(
-                litellm_messages,
-                body.max_tokens,
-                body=body,
-                effective_model=effective_model,
-                caller_api_key=caller_api_key,
-            )
-            if downgraded and _needs_frontier_fallback(body, provider_result):
-                d_in = int(provider_result.get("tokens_in") or est_tokens_in)
-                d_out = int(provider_result.get("tokens_out") or 0)
-                d_real = provider_result.get("real_cost_usd")
-                downgraded_attempt_cost = (
-                    float(d_real)
-                    if d_real is not None
-                    else compute_simulated_cost(effective_model, d_in, d_out)
-                )
-                fallback_triggered = True
-                downgraded = False
-                effective_model = body.model
+        try:
+            if provider_fn is not None:
+                provider_result = await provider_fn(litellm_messages, body.max_tokens)
+            else:
                 provider_result = await _default_litellm_provider(
                     litellm_messages,
                     body.max_tokens,
@@ -919,102 +997,130 @@ async def evaluate_policy_and_dispatch(
                     effective_model=effective_model,
                     caller_api_key=caller_api_key,
                 )
-    except Exception as exc:
-        if guardrails_on and reserved_cost > 0:
-            _reservations.release(agent_id, reserved_cost)
-        logger.warning("Upstream provider failure for %s (%s): %s", agent_id, effective_model, exc)
-        raw_status = getattr(exc, "status_code", None)
-        status = int(raw_status) if isinstance(raw_status, int) and 400 <= raw_status < 600 else 502
-        return (
-            status,
-            _openai_error(
-                f"Upstream provider error: {exc}",
-                err_type="upstream_error",
-                code="provider_error",
-            ),
-            {"outcome": "upstream_error", "reason": str(exc)},
-        )
+                if downgraded and _needs_frontier_fallback(body, provider_result):
+                    d_in = int(provider_result.get("tokens_in") or est_tokens_in)
+                    d_out = int(provider_result.get("tokens_out") or 0)
+                    d_real = provider_result.get("real_cost_usd")
+                    downgraded_attempt_cost = (
+                        float(d_real)
+                        if d_real is not None
+                        else compute_simulated_cost(effective_model, d_in, d_out)
+                    )
+                    fallback_triggered = True
+                    downgraded = False
+                    effective_model = body.model
+                    provider_result = await _default_litellm_provider(
+                        litellm_messages,
+                        body.max_tokens,
+                        body=body,
+                        effective_model=effective_model,
+                        caller_api_key=caller_api_key,
+                    )
+        except asyncio.CancelledError:
+            _reservations.release(reservation_handle)
+            reservation_handle = None
+            raise
+        except Exception as exc:
+            _reservations.release(reservation_handle)
+            reservation_handle = None
+            logger.warning("Upstream provider failure for %s (%s): %s", agent_id, effective_model, exc)
+            raw_status = getattr(exc, "status_code", None)
+            status = int(raw_status) if isinstance(raw_status, int) and 400 <= raw_status < 600 else 502
+            return (
+                status,
+                _openai_error(
+                    f"Upstream provider error: {exc}",
+                    err_type="upstream_error",
+                    code="provider_error",
+                ),
+                {"outcome": "upstream_error", "reason": str(exc)},
+            )
 
-    measured_latency_ms = int((time.perf_counter_ns() - start_ns) / 1_000_000)
-    latency_ms = int(latency_override_ms) if latency_override_ms is not None else measured_latency_ms
+        measured_latency_ms = int((time.perf_counter_ns() - start_ns) / 1_000_000)
+        latency_ms = int(latency_override_ms) if latency_override_ms is not None else measured_latency_ms
 
-    assistant_content = str(provider_result.get("content") or "")
-    message_payload = provider_result.get("message") or {
-        "role": "assistant",
-        "content": assistant_content,
-    }
-    tokens_in = int(provider_result.get("tokens_in") or 0)
-    tokens_out = int(provider_result.get("tokens_out") or 0)
-    if tokens_in == 0 and prompt_text:
-        tokens_in = max(1, len(prompt_text.split()))
-    if tokens_out == 0 and assistant_content:
-        tokens_out = max(1, len(assistant_content.split()))
+        assistant_content = str(provider_result.get("content") or "")
+        message_payload = provider_result.get("message") or {
+            "role": "assistant",
+            "content": assistant_content,
+        }
+        tokens_in = int(provider_result.get("tokens_in") or 0)
+        tokens_out = int(provider_result.get("tokens_out") or 0)
+        if tokens_in == 0 and prompt_text:
+            tokens_in = max(1, len(prompt_text.split()))
+        if tokens_out == 0 and assistant_content:
+            tokens_out = max(1, len(assistant_content.split()))
 
-    served_model = str(provider_result.get("served_model") or "gemini/gemini-3.5-flash-lite")
-    pricing_simulated = bool(provider_result.get("pricing_simulated", True))
-    real_cost = provider_result.get("real_cost_usd")
+        served_model = str(provider_result.get("served_model") or "gemini/gemini-3.5-flash-lite")
+        pricing_simulated = bool(provider_result.get("pricing_simulated", True))
+        real_cost = provider_result.get("real_cost_usd")
 
-    if guardrails_on:
-        retry_cost = float(real_cost) if real_cost is not None else compute_simulated_cost(effective_model, tokens_in, tokens_out)
-        cost_usd = retry_cost + downgraded_attempt_cost
-        unprotected_cost_usd = max(cost_usd, compute_simulated_cost(body.model if caller_api_key else "gpt-4o", tokens_in, tokens_out))
-        saved_usd = max(0.0, unprotected_cost_usd - cost_usd)
-    else:
-        cost_usd = float(real_cost) if real_cost is not None else compute_simulated_cost("gpt-4o", tokens_in, tokens_out)
-        unprotected_cost_usd = cost_usd
-        saved_usd = 0.0
+        if guardrails_on:
+            retry_cost = float(real_cost) if real_cost is not None else compute_simulated_cost(effective_model, tokens_in, tokens_out)
+            cost_usd = retry_cost + downgraded_attempt_cost
+            unprotected_cost_usd = max(cost_usd, compute_simulated_cost(body.model if caller_api_key else "gpt-4o", tokens_in, tokens_out))
+            saved_usd = max(0.0, unprotected_cost_usd - cost_usd)
+        else:
+            cost_usd = float(real_cost) if real_cost is not None else compute_simulated_cost("gpt-4o", tokens_in, tokens_out)
+            unprotected_cost_usd = cost_usd
+            saved_usd = 0.0
 
-    if background_tasks is not None:
-        background_tasks.add_task(
-            _log_and_check_circuit,
-            run_id=run_id,
-            agent_id=agent_id,
-            task_id=task_id,
-            prompt_text=prompt_text,
-            response_text=assistant_content,
-            effective_model=effective_model,
-            requested_model=body.model,
-            served_model=served_model,
-            pricing_simulated=pricing_simulated,
-            tokens_in=tokens_in,
-            tokens_out=tokens_out,
-            cost_usd=round(cost_usd, 8),
-            unprotected_cost_usd=round(unprotected_cost_usd, 8),
-            saved_usd=round(saved_usd, 8),
-            latency_ms=latency_ms,
-            breaker_enabled=breaker_enabled,
-            timestamp=timestamp,
-            embedding_override=embedding_override,
-            would_have_blocked=gate_meta["would_have_blocked"],
-            block_reason=gate_meta["reason"],
-            gate_timings=gate_meta["gate_timings"],
-            release_reservation_cost=reserved_cost if guardrails_on else 0.0,
-        )
-    else:
-        _log_and_check_circuit(
-            run_id=run_id,
-            agent_id=agent_id,
-            task_id=task_id,
-            prompt_text=prompt_text,
-            response_text=assistant_content,
-            effective_model=effective_model,
-            requested_model=body.model,
-            served_model=served_model,
-            pricing_simulated=pricing_simulated,
-            tokens_in=tokens_in,
-            tokens_out=tokens_out,
-            cost_usd=round(cost_usd, 8),
-            unprotected_cost_usd=round(unprotected_cost_usd, 8),
-            saved_usd=round(saved_usd, 8),
-            latency_ms=latency_ms,
-            breaker_enabled=breaker_enabled,
-            timestamp=timestamp,
-            embedding_override=embedding_override,
-            would_have_blocked=gate_meta["would_have_blocked"],
-            block_reason=gate_meta["reason"],
-            gate_timings=gate_meta["gate_timings"],
-            release_reservation_cost=reserved_cost if guardrails_on else 0.0,
-        )
+        if background_tasks is not None:
+            background_tasks.add_task(
+                _log_and_check_circuit,
+                run_id=run_id,
+                agent_id=agent_id,
+                task_id=task_id,
+                prompt_text=prompt_text,
+                response_text=assistant_content,
+                effective_model=effective_model,
+                requested_model=body.model,
+                served_model=served_model,
+                pricing_simulated=pricing_simulated,
+                tokens_in=tokens_in,
+                tokens_out=tokens_out,
+                cost_usd=round(cost_usd, 8),
+                unprotected_cost_usd=round(unprotected_cost_usd, 8),
+                saved_usd=round(saved_usd, 8),
+                latency_ms=latency_ms,
+                breaker_enabled=breaker_enabled,
+                timestamp=timestamp,
+                embedding_override=embedding_override,
+                would_have_blocked=gate_meta["would_have_blocked"],
+                block_reason=gate_meta["reason"],
+                gate_timings=gate_meta["gate_timings"],
+                release_reservation_handle=reservation_handle,
+            )
+            handed_off = True
+        else:
+            _log_and_check_circuit(
+                run_id=run_id,
+                agent_id=agent_id,
+                task_id=task_id,
+                prompt_text=prompt_text,
+                response_text=assistant_content,
+                effective_model=effective_model,
+                requested_model=body.model,
+                served_model=served_model,
+                pricing_simulated=pricing_simulated,
+                tokens_in=tokens_in,
+                tokens_out=tokens_out,
+                cost_usd=round(cost_usd, 8),
+                unprotected_cost_usd=round(unprotected_cost_usd, 8),
+                saved_usd=round(saved_usd, 8),
+                latency_ms=latency_ms,
+                breaker_enabled=breaker_enabled,
+                timestamp=timestamp,
+                embedding_override=embedding_override,
+                would_have_blocked=gate_meta["would_have_blocked"],
+                block_reason=gate_meta["reason"],
+                gate_timings=gate_meta["gate_timings"],
+                release_reservation_handle=reservation_handle,
+            )
+            handed_off = True
+    finally:
+        if not handed_off and reservation_handle is not None:
+            _reservations.release(reservation_handle)
 
     event_type = "downgraded" if downgraded else "call"
     status_label = "downgraded" if downgraded else "allowed"
@@ -1120,12 +1226,16 @@ async def _stream_completion(
     kwargs = _build_litellm_kwargs(body, effective_model, caller_api_key, stream=True)
     served_model = kwargs["model"]
 
+    reservation_handle: Optional[Reservation] = (
+        gate_meta.get("reservation_handle") if guardrails_on else None
+    )
+
     async def sse_gen():
         chunks_text: list[str] = []
         tokens_in = 0
         tokens_out = 0
         start_ns = time.perf_counter_ns()
-        stream_failed = False
+        completion_state = "completed"
         try:
             stream_resp = await litellm.acompletion(**kwargs)
             async for chunk in stream_resp:
@@ -1141,16 +1251,49 @@ async def _stream_completion(
                     tokens_out = int(usage.get("completion_tokens") or tokens_out)
                 yield f"data: {json.dumps(chunk_dict)}\n\n"
             yield "data: [DONE]\n\n"
+        except (GeneratorExit, asyncio.CancelledError):
+            completion_state = "aborted"
+            raise
         except Exception as exc:
-            stream_failed = True
+            completion_state = "failed"
             logger.warning("Upstream stream error for %s (%s): %s", agent_id, served_model, exc)
             err_payload = _openai_error(f"Upstream stream error: {exc}", err_type="upstream_error", code="provider_error")
             yield f"data: {json.dumps(err_payload)}\n\n"
             yield "data: [DONE]\n\n"
         finally:
-            if stream_failed:
-                if guardrails_on and reserved_cost > 0:
-                    _reservations.release(agent_id, reserved_cost)
+            if completion_state == "failed":
+                _reservations.release(reservation_handle)
+            elif completion_state == "aborted":
+                _reservations.release(reservation_handle)
+                latency_ms = int((time.perf_counter_ns() - start_ns) / 1_000_000)
+                full_text = "".join(chunks_text)
+                t_in = tokens_in or max(1, len(prompt_text.split()))
+                t_out = tokens_out or (len(full_text.split()) if full_text.strip() else 0)
+                cost_usd = compute_simulated_cost(effective_model, t_in, t_out)
+                _log_and_check_circuit(
+                    run_id=run_id,
+                    agent_id=agent_id,
+                    task_id=task_id,
+                    prompt_text=prompt_text,
+                    response_text=full_text,
+                    effective_model=effective_model,
+                    requested_model=body.model,
+                    served_model=served_model,
+                    pricing_simulated=True,
+                    tokens_in=t_in,
+                    tokens_out=t_out,
+                    cost_usd=round(cost_usd, 8),
+                    unprotected_cost_usd=round(cost_usd, 8),
+                    saved_usd=0.0,
+                    latency_ms=latency_ms,
+                    breaker_enabled=False,
+                    timestamp=None,
+                    would_have_blocked=gate_meta["would_have_blocked"],
+                    block_reason=gate_meta["reason"],
+                    gate_timings=gate_meta["gate_timings"],
+                    release_reservation_handle=None,
+                    completion_state="aborted",
+                )
             else:
                 latency_ms = int((time.perf_counter_ns() - start_ns) / 1_000_000)
                 full_text = "".join(chunks_text)
@@ -1184,7 +1327,8 @@ async def _stream_completion(
                     would_have_blocked=gate_meta["would_have_blocked"],
                     block_reason=gate_meta["reason"],
                     gate_timings=gate_meta["gate_timings"],
-                    release_reservation_cost=reserved_cost if guardrails_on else 0.0,
+                    release_reservation_handle=reservation_handle,
+                    completion_state="completed",
                 )
                 broker.publish(
                     {

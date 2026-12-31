@@ -68,6 +68,7 @@ class InMemoryFakeDB:
             "latency_ms": int(call_data.get("latency_ms", 0)),
             "embedding": call_data.get("embedding"),
             "timestamp": call_data.get("timestamp") or "2026-12-05T12:00:00+00:00",
+            "completion_state": str(call_data.get("completion_state") or "completed"),
         }
         self.calls.append(row)
         return cid
@@ -199,6 +200,7 @@ class InMemoryFakeDB:
             if (
                 c["agent_id"] == agent_id
                 and not c["is_blocked"]
+                and (c.get("completion_state") or "completed") == "completed"
                 and c["embedding"]
                 and self._within_window(c.get("timestamp"), reference_timestamp, window_s)
             ):

@@ -40,21 +40,19 @@
 
 ## Executive Summary
 
-A single looping AI agent can burn $400 of your API budget while you grab coffee—and OpenAI only emails you after the invoice clears. BurnBrake stops it in flight: a 2-line drop-in, OpenAI-compatible firewall that kills runaway loops in `9.67 ms`, blocks off-scope misuse with `0.0%` false positives, and holds budget overshoot to `$0.00` across `1–50` concurrent agents.
+A single looping AI agent can burn $400 of your API budget while you grab coffee—and OpenAI only emails you after the invoice clears. BurnBrake stops it in flight: a 2-line drop-in, OpenAI-compatible firewall that kills runaway loops in `9.67 ms`, blocks off-scope misuse with `0.0%` false positives on our curated 35-case Purpose Guard eval set (12 injection/keyword-stuffing, 3 paraphrased SQL analytics, 20 support/SQL), and holds budget overshoot to `$0.00` across `1–50` concurrent agents.
 
 | | Provider Dashboards | DIY Middleware | **BurnBrake** |
 | :--- | :--- | :--- | :--- |
 | **Stops runaway loops?** | No (alerts *after* billing) | Manual code per app | **Yes — inline `429` in `9.67 ms`** |
-| **Blocks off-scope misuse?** | No | No | **Yes — Purpose Guard (`403`, `0.0%` FP)** |
+| **Blocks off-scope misuse?** | No | No | **Yes — Purpose Guard (`403`, `0.0%` FP on curated eval)** |
 | **Prevents burst overshoot?** | No | Race-prone DB checks | **Yes — `$0.00` overshoot (1→50 threads)** |
 | **Setup time** | Built-in | Days of custom code | **2-line OpenAI SDK swap** |
 
 **BurnBrake** is an OpenAI-compatible HTTP proxy (`POST /proxy/v1/chat/completions`) and React/React Flow control plane (`frontend/`) that sits inline between AI applications and upstream LLM providers (OpenAI, Anthropic, Google Gemini, Groq). Built with FastAPI, LiteLLM, LangGraph, PostgreSQL + `pgvector`, `cryptography` (Fernet), React 18, TypeScript, `@xyflow/react`, and Recharts.
 
 ### How BurnBrake Differs from Incumbents
-- **Helicone / Langfuse:** Observability platforms (post-hoc alerting *after* spend has already been billed).
-- **LiteLLM:** Routing proxy (no deterministic purpose guard, no Fernet virtual-key vault, no visual React Flow policy pipeline).
-- **BurnBrake:** Inline spend circuit breaker + atomic reservation locks (`$0.00` overshoot) + purpose guard.
+LiteLLM, Portkey, OpenRouter, and Cloudflare AI Gateway enforce spend caps by reconciling spend after or alongside async accounting, which admits a concurrency overshoot when parallel requests race past the ceiling before settlement. BurnBrake admits every request on a per-agent locked reservation (`_ReservationTracker`) before upstream dispatch—holding concurrent burst overshoot to `$0.00` across 1–50 threads—alongside inline Purpose Guard (`403`) and `_PromptLoopCache` (`429`).
 
 > **Live Demo Access:** The public Vercel app works out of the box without an `X-Operator-Key` (the sandbox leaves `OPERATOR_API_KEY` unset for judge testing; self-hosted deployments can set `OPERATOR_API_KEY` and enter it in the topbar).
 
@@ -113,7 +111,13 @@ flowchart TB
 - **Proxy-routed traffic only:** Protects explicit HTTP LLM traffic routed through BurnBrake (`/proxy/v1/chat/completions`), not out-of-band spend made directly against provider keys.
 - **Sync DB driver under heavy concurrency:** Current DB calls use sync `psycopg2` wrapped in `ThreadPoolExecutor`, causing latency to climb under heavy concurrency (`2.94 ms` @ 1T → `~234 ms` @ 50T on a 2-CPU box). Migrating to `asyncpg` is the next scaling milestone.
 - **Single-instance deployment profile:** Tuned for a single 512 MB container (`314.3 MiB` startup RSS, `344.4 MiB` peak under 50-way concurrency); multi-region HA would move `_ReservationTracker` and `_PromptLoopCache` to Redis or PostgreSQL advisory locks.
-- **Deterministic pre-filter scope:** `58/58 (0.0% FP)` on our curated labeled eval set (including paraphrased SQL analytics prompts); the deterministic lexical pre-filter can still over-block novel paraphrased on-scope prompts in non-analytics domains that don't share vocabulary with the purpose string.
+- **Deterministic pre-filter scope:** `58/58` (`0.0%` FP on our curated 35-case Purpose Guard eval set: 20 support/SQL, 12 injection/keyword-stuffing, 3 paraphrased SQL analytics prompts); the deterministic lexical pre-filter can still over-block novel paraphrased on-scope prompts in non-analytics domains that don't share vocabulary with the purpose string.
+
+## Failure Semantics
+
+- **`aborted` vs. `failed` (`completion_state`):** When a client abandons an SSE stream mid-flight (`GeneratorExit` or `asyncio.CancelledError`), BurnBrake releases the reservation, logs `completion_state = "aborted"` with the partial text and proportional token cost (`saved_usd = 0.0`), and excludes it from loop-similarity counters (`count_recent_similar_calls`) while keeping its real spend in cap projections. When an upstream provider raises an exception, the call is marked `"failed"` and its reservation is released without counting toward similarity.
+- **Reservation TTL & Self-Healing Sweep:** Every in-flight reservation carries a `120s` TTL (`BURNBRAKE_RESERVATION_TTL_S`). Both admission checks and a 15-second background sweeper (`sweep_expired`) reclaim expired leases automatically, so a leaked reservation self-heals within one sweep interval (`GET /api/reservations` exposes live in-flight leases).
+- **Process Crash:** Reservations are held in-memory per gateway process. On process crash or restart, in-memory reservations are cleared, which is safe for admission (no stale locks), though a crashed replica does not restore prior in-flight accounting until new calls arrive.
 
 ### Known Trade-offs & Production Roadmap
 - Redis / Postgres advisory locks for multi-replica `_ReservationTracker` & `_PromptLoopCache`
@@ -141,7 +145,7 @@ flowchart TB
 
 | Suite | Command | Observed Result | Scope / Conditions |
 | :--- | :--- | :--- | :--- |
-| Backend unit & API | `pytest -q` | **46 passed, 2 skipped** | Uses `InMemoryFakeDB` + mocked `litellm.acompletion` (includes `5` multi-agent LangGraph tests); `test_postgres_integration.py` skips when `TEST_DATABASE_URL` is unset |
+| Backend unit & API | `pytest -q` | **65 passed, 2 skipped** | Uses `InMemoryFakeDB` + mocked `litellm.acompletion` (includes `5` multi-agent LangGraph tests, `5` completion-state tests, and `7` reservation-lease tests); `test_postgres_integration.py` skips when `TEST_DATABASE_URL` is unset |
 | Real PostgreSQL + `pgvector` | `pytest tests/test_postgres_integration.py -v` | **2 tests** (runs in CI) | Runs against `pgvector/pgvector:pg16` in `.github/workflows/ci.yml` (`postgres-integration` job) |
 | Frontend build & tests | `npm run build && npm test` | **6 passed** | `tsc --noEmit`, `vite build`, and Vitest (`frontend/src/__tests__/App.test.tsx`) |
 | Adversarial gate eval | `python tests/eval_gates.py` | **58 / 58 (`0.0%` FP on curated eval set)** | Curated labeled eval set: Purpose Guard (35 cases incl. 12 injection/keyword-stuffing & 3 paraphrased SQL prompts), Loop Cache (15 cases), Frontier Fallback (8 cases) |

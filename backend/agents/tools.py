@@ -47,14 +47,24 @@ def get_agent_spend_breakdown(window_minutes: int = 60) -> dict[str, Any]:
             {
                 "agent_id": aid,
                 "calls": 0,
+                "successful_calls": 0,
+                "aborted_calls": 0,
+                "failed_calls": 0,
                 "blocked_calls": 0,
                 "spend_usd": 0.0,
                 "budget_limit_usd": float(agents.get(aid, {}).get("budget_limit_usd", 1.0)),
             },
         )
         entry["calls"] += 1
+        c_state = str(c.get("completion_state") or "completed")
         if c.get("is_blocked") or c.get("would_have_blocked"):
             entry["blocked_calls"] += 1
+        elif c_state == "aborted":
+            entry["aborted_calls"] += 1
+        elif c_state == "failed":
+            entry["failed_calls"] += 1
+        else:
+            entry["successful_calls"] += 1
         entry["spend_usd"] = round(entry["spend_usd"] + float(c.get("cost_usd") or 0.0), 6)
 
     for aid, policy in agents.items():
@@ -89,6 +99,7 @@ def get_blocked_events(reason_filter: str = "", limit: int = 20) -> list[dict[st
                 "block_reason": reason,
                 "prompt_preview": str(c.get("prompt") or "")[:120],
                 "saved_usd": float(c.get("saved_usd") or 0.0),
+                "completion_state": str(c.get("completion_state") or "completed"),
                 "timestamp": c.get("timestamp"),
             }
         )
@@ -103,13 +114,15 @@ def detect_repeat_prompt_clusters(min_count: int = 2) -> list[dict[str, Any]]:
     calls = db_mod.get_all_calls(limit=2500)
     groups: dict[tuple[str, str], dict[str, Any]] = {}
     for c in calls:
+        if c.get("is_blocked") or (c.get("completion_state") or "completed") != "completed":
+            continue
         aid = str(c.get("agent_id") or "unknown")
         norm = " ".join(str(c.get("prompt") or "").split()).lower()[:160]
         if not norm:
             continue
         g = groups.setdefault(
             (aid, norm),
-            {"agent_id": aid, "prompt_preview": norm, "count": 0, "total_cost_usd": 0.0},
+            {"agent_id": aid, "prompt_preview": norm, "count": 0, "total_cost_usd": 0.0, "completion_state": "completed"},
         )
         g["count"] += 1
         g["total_cost_usd"] = round(g["total_cost_usd"] + float(c.get("cost_usd") or 0.0), 6)

@@ -38,6 +38,9 @@ pnpm-debug.log*
 Thumbs.db
 .vscode/
 .idea/
+
+# Local demo recordings (keep locally, do not commit large binaries)
+docs/assets/demo_recordings/*.webm
 *.swp
 *.swo
 

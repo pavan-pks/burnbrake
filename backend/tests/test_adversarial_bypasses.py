@@ -46,8 +46,7 @@ def _setup_vault_env(monkeypatch):
     monkeypatch.setattr(vault_mod, "db_resolve_virtual_key", store.resolve_virtual_key)
 
     proxy_mod._loop_cache._hits.clear()
-    proxy_mod._reservations._reserved_spend.clear()
-    proxy_mod._reservations._in_flight_calls.clear()
+    proxy_mod._reservations.clear()
     return db, store
 
 

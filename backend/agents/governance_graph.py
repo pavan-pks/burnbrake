@@ -160,9 +160,15 @@ def forensics_agent_node(state: GovernanceState) -> dict[str, Any]:
 
     agent_id = str(state.get("agent_id") or "")
     matching = [c for c in (clusters or []) if not agent_id or str(c.get("agent_id")) == agent_id]
+    aborted_count = sum(
+        1
+        for c in db_mod.get_all_calls(limit=2500)
+        if (not agent_id or str(c.get("agent_id")) == agent_id)
+        and str(c.get("completion_state") or "completed") == "aborted"
+    )
     summary = (
-        f"Forensics found {len(matching)} repeat clusters and "
-        f"{len(blocked or [])} blocked events."
+        f"Forensics found {len(matching)} completed repeat clusters, "
+        f"{len(blocked or [])} blocked events, and {aborted_count} aborted streams."
     )
     return {
         "forensics_summary": summary,

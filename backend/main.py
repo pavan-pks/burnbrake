@@ -35,7 +35,7 @@ from database import (
     upsert_policy,
 )
 from events import broker
-from proxy import router as proxy_router
+from proxy import _reservations, router as proxy_router
 from victim_agent import (
     get_continuous_status,
     run_victim_simulation,
@@ -46,11 +46,28 @@ from victim_agent import (
 load_dotenv()
 
 
+async def _reservation_sweeper_loop() -> None:
+    while True:
+        await asyncio.sleep(15.0)
+        try:
+            _reservations.sweep_expired()
+        except Exception as exc:
+            logging.getLogger("burnbrake.main").warning("Reservation sweep failed: %s", exc)
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     broker.set_loop(asyncio.get_running_loop())
     init_db()
-    yield
+    sweeper_task = asyncio.create_task(_reservation_sweeper_loop())
+    try:
+        yield
+    finally:
+        sweeper_task.cancel()
+        try:
+            await sweeper_task
+        except asyncio.CancelledError:
+            pass
 
 
 app = FastAPI(title="BurnBrake API", lifespan=lifespan)
@@ -215,6 +232,11 @@ def api_agents():
 @app.get("/api/analytics")
 def api_analytics(hours: Optional[int] = Query(default=None, ge=1, le=168)):
     return get_analytics() if hours is None else get_analytics(hours=hours)
+
+
+@app.get("/api/reservations", dependencies=[Depends(require_operator_key)])
+def api_reservations():
+    return _reservations.snapshot()
 
 
 @app.get("/api/projections")

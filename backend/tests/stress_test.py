@@ -42,8 +42,7 @@ def run_inprocess_stress() -> list[tuple[str, str, str]]:
 
     db = _wire_fake_db(_Patch())  # type: ignore[arg-type]
     proxy_mod._loop_cache._hits.clear()
-    proxy_mod._reservations._reserved_spend.clear()
-    proxy_mod._reservations._in_flight_calls.clear()
+    proxy_mod._reservations.clear()
 
     import asyncio
     burst_delay_s = 0.0
@@ -54,6 +53,7 @@ def run_inprocess_stress() -> list[tuple[str, str, str]]:
         if kwargs.get("stream"):
             async def gen():
                 yield {"choices": [{"delta": {"content": "chunk-1 "}}]}
+                await asyncio.sleep(0.02)
                 yield {"choices": [{"delta": {"content": "chunk-2"}}], "usage": {"prompt_tokens": 12, "completion_tokens": 6}}
             return gen()
         return SimpleNamespace(
@@ -324,10 +324,17 @@ def run_inprocess_stress() -> list[tuple[str, str, str]]:
 
         ready = client.get("/ready")
         pool_healthy = ready.status_code == 200
+        aborted_rows = [
+            c
+            for c in db.calls
+            if c.get("agent_id") == "stream-stress"
+            and c.get("completion_state") == "aborted"
+        ]
+        aborted_marked = len(aborted_rows) == 1
         results.append((
             "4. Streaming & Mid-Stream Abort",
-            "PASS" if abort_ok and pool_healthy else "FAIL",
-            f"TTFT={ttft_ms:.2f} ms | Unhandled exc={'None' if abort_ok else 'YES'} | /ready={'200 OK' if pool_healthy else ready.status_code}",
+            "PASS" if abort_ok and pool_healthy and aborted_marked else "FAIL",
+            f"TTFT={ttft_ms:.2f} ms | Unhandled exc={'None' if abort_ok else 'YES'} | aborted_row={len(aborted_rows)} | /ready={'200 OK' if pool_healthy else ready.status_code}",
         ))
 
         # ------------------------------------------------------------------

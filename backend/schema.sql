@@ -33,6 +33,8 @@ ALTER TABLE llm_calls ADD COLUMN IF NOT EXISTS is_blocked BOOLEAN DEFAULT FALSE;
 ALTER TABLE llm_calls ADD COLUMN IF NOT EXISTS block_reason TEXT DEFAULT '';
 ALTER TABLE llm_calls ADD COLUMN IF NOT EXISTS would_have_blocked BOOLEAN DEFAULT FALSE;
 ALTER TABLE llm_calls ADD COLUMN IF NOT EXISTS gate_timings JSONB;
+ALTER TABLE llm_calls ADD COLUMN IF NOT EXISTS completion_state TEXT DEFAULT 'completed';
+CREATE INDEX IF NOT EXISTS idx_llm_calls_completion_state ON llm_calls (completion_state);
 
 CREATE INDEX IF NOT EXISTS llm_calls_embedding_idx
   ON llm_calls USING hnsw (embedding vector_cosine_ops);

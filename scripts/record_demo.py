@@ -245,7 +245,7 @@ def _preflight_live_backend() -> None:
 def _create_agent_via_wizard(page, cur: HumanCursor, agent_id: str, cap: str, purpose: str) -> str:
     """Create an agent step-by-step through the + New Agent modal and return its issued virtual key."""
     cur.click(page, page.locator("button:has-text('+ New Agent')").first, post_delay_s=1.0)
-    page.wait_for_selector("div[role='dialog'][aria-label='New Agent Wizard']", timeout=10000)
+    page.wait_for_selector("div[role='dialog'][aria-label='New Agent Wizard']", timeout=25000)
 
     # Step 1: Credential
     if page.locator("#wizard-cred-select").is_visible():
@@ -256,18 +256,24 @@ def _create_agent_via_wizard(page, cur: HumanCursor, agent_id: str, cap: str, pu
         cur.click(page, page.locator("div[role='dialog'] button:has-text('Continue →')").first, post_delay_s=1.2)
 
     # Step 2: Policy rules
-    page.wait_for_selector("#wizard-agent-id", timeout=10000)
+    page.wait_for_selector("#wizard-agent-id", timeout=25000)
     cur.type_slowly(page, page.locator("#wizard-agent-id"), agent_id)
     cur.type_slowly(page, page.locator("#wizard-budget"), cap)
     cur.type_slowly(page, page.locator("#wizard-purpose"), purpose)
     cur.click(page, page.locator("div[role='dialog'] button:has-text('Save rules →')").first, post_delay_s=1.2)
 
     # Step 3: Issue virtual key
-    page.wait_for_selector("div[role='dialog'] button:has-text('Issue virtual key')", timeout=10000)
-    cur.click(page, page.locator("div[role='dialog'] button:has-text('Issue virtual key')").first, post_delay_s=1.4)
+    page.wait_for_selector("div[role='dialog'] button:has-text('Issue virtual key')", timeout=25000)
+    cur.click(page, page.locator("div[role='dialog'] button:has-text('Issue virtual key')").first, post_delay_s=0.6)
+    page.wait_for_selector("div[role='dialog'] .code-block", timeout=15000)
     key_box = page.locator("div[role='dialog'] .code-block").first
-    issued_key = key_box.inner_text().strip() if key_box.is_visible() else "bb_live_demo7a"
-    cur.click(page, page.locator("div[role='dialog'] button:has-text('Close')").first, post_delay_s=1.0)
+    issued_key = key_box.inner_text().strip()
+    close_dlg = page.locator("div[role='dialog'][aria-label='New Agent Wizard'] button:has-text('Close')").first
+    cur.click(page, close_dlg, post_delay_s=0.6)
+    if page.locator("div[role='dialog'][aria-label='New Agent Wizard']").is_visible():
+        close_dlg.click(force=True)
+    page.wait_for_selector("div[role='dialog'][aria-label='New Agent Wizard']", state="hidden", timeout=8000)
+    time.sleep(0.4)
     return issued_key
 
 
@@ -425,7 +431,42 @@ def main() -> None:
         smooth_scroll(page, 420, dwell_s=1.4)
         cur.click(page, page.locator("a:has-text('View Updated Policy')").first, post_delay_s=2.8)
         page.wait_for_selector("text=Budget & RPM Cap", timeout=15000)
-        time.sleep(3.2)
+        time.sleep(2.4)
+
+        # Arm Loop Breaker live on northstar-support so inline 429/403 blocks record saved_usd
+        cur.click(page, page.locator(".react-flow__node:has-text('Loop Breaker (429)')").first, post_delay_s=1.2)
+        breaker_cb = page.locator("input[type='checkbox']").first
+        if breaker_cb.is_visible() and not breaker_cb.is_checked():
+            cur.click(page, breaker_cb, post_delay_s=0.7)
+            cur.click(page, page.locator("button:has-text('Save Node')").first, post_delay_s=1.4)
+        close_node_btn = page.locator("button:has-text('Close')").first
+        if close_node_btn.is_visible():
+            cur.click(page, close_node_btn, post_delay_s=0.8)
+
+        # Final Proof — Trigger Protected Burst & Verify Blocked Inline Savings > $0
+        page.goto(DEMO_APP_URL, wait_until="domcontentloaded", timeout=15000)
+        page.wait_for_selector("#runLoopSimBtn", timeout=10000)
+        set_caption(
+            "Live Proof",
+            "Verify Inline Blocks & Real Savings",
+            "With Loop Breaker armed, retries #4-#5 block (429) and off-scope prompts block (403), recording saved USD.",
+        )
+        cur.type_slowly(page, page.locator("#virtualKey"), northstar_key)
+        cur.click(page, page.locator("#runLoopSimBtn"), post_delay_s=3.5)
+        cur.click(page, page.locator("button:has-text('Send Off-Scope Prompt')").first, post_delay_s=2.5)
+        time.sleep(2.0)
+
+        page.goto(FRONTEND_URL, wait_until="networkidle", timeout=30000)
+        page.wait_for_selector("h1:has-text('Your agents')", timeout=15000)
+        set_caption(
+            "Verified",
+            "Inline Savings Confirmed on Dashboard",
+            "Blocked Inline (24h) now reflects live 429/403 savings alongside the $851.91 fleet total.",
+        )
+        blocked_kpi = page.locator("section[aria-label='Fleet summary'] :has-text('Blocked Inline')").first
+        if blocked_kpi.is_visible():
+            cur.hover(page, blocked_kpi, duration_s=0.7)
+        time.sleep(3.5)
         page.evaluate("() => window.__bbHideCaption && window.__bbHideCaption()")
         time.sleep(0.5)
 

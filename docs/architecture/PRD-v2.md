@@ -11,7 +11,7 @@ BurnBrake becomes an authenticated, verifiable middleman AI gateway and operator
 2. **Purpose-Bound Guardrails:** Each agent declares an `allowed_purpose`; off-scope prompts are hard-blocked (`HTTP 403`) before dispatch and surfaced in live telemetry.
 3. **Cap-Tied Projected Spend:** BurnBrake calculates real-time burn velocity (`$/hour`), projected 24h/30-day spend, and time-to-cap exhaustion per agent and fleet-wide.
 4. **Validated Auto-Downgrade:** Trivial tasks route to economical models using accurate per-model pricing, and automatically fall back to the frontier model if JSON or tool-call output validation fails.
-5. **Tightened Control Center & Multi-Layer Testing:** The frontend strips demo clutter in favor of real operator workflows, backed by backend unit/integration tests, Vitest component tests, and Playwright end-to-end tests.
+5. **Tightened Control Center & Multi-Layer Testing:** The frontend strips demo clutter in favor of real operator workflows, backed by backend unit/integration tests and Vitest component tests.
 
 ## User Stories
 
@@ -28,7 +28,7 @@ BurnBrake becomes an authenticated, verifiable middleman AI gateway and operator
 11. As an operator, I want BurnBrake to evaluate prompt complexity and route menial tasks to economical models using accurate per-model token pricing, so that cost savings are real and accurately measured.
 12. As an operator, I want BurnBrake to automatically fall back to the requested frontier model if a downgraded response fails JSON schema or tool-call validation, so that cost optimization never breaks production agent reliability.
 13. As an operator, I want a focused Control Center UI without fake or redundant demo clutter, so that every metric, alert, and action reflects real system state.
-14. As an engineer, I want an automated test suite covering proxy gates, real Postgres/pgvector behavior, frontend state/components, and full browser E2E workflows, so that every advertised feature is provably working.
+14. As an engineer, I want an automated test suite covering proxy gates, real Postgres/pgvector behavior, and frontend state/components, so that every advertised feature is provably working.
 
 ## Implementation Decisions
 
@@ -46,7 +46,6 @@ BurnBrake becomes an authenticated, verifiable middleman AI gateway and operator
   - Unit & concurrency tests for the Virtual Key vault, Purpose Enforcement gate, Pricing/Fallback router, Spend Projection math, and `_ReservationTracker`.
   - Integration tests against real FastAPI `TestClient` + PostgreSQL/`pgvector` (guarded cleanly when `DATABASE_URL` is configured, plus deterministic contract tests).
 - **Frontend tests (`Vitest` + `@testing-library/react`):** Test key UI components (`SpendTicker`, `CallLogTable`, `Agents` policy/key flows, `liveStore` state updates) with mocked HTTP boundaries only.
-- **End-to-End tests (`Playwright`):** Verify critical operator flows end-to-end (create virtual key -> configure purpose & cap -> trigger off-scope `403` + loop `429` -> inspect projected spend and call log).
 
 ## Out of Scope
 
