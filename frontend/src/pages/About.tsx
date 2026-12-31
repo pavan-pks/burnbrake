@@ -62,27 +62,27 @@ export default function About() {
 
       <section className="grid-4" aria-label="Verified benchmarks">
         <MetricCard
-          label="Purpose Guard (403)"
+          label="Gate Eval (58 / 58)"
           value="100.0%"
-          sub="Precision & recall on 20 eval cases"
+          sub="0.0% FP on curated + paraphrased analytics set"
           accent="cyan"
         />
         <MetricCard
-          label="Loop Retries Blocked"
-          value="27 / 30"
-          sub="84.3% spend saved in 50-call benchmark"
+          label="Stress Test (5 / 5)"
+          value="$0.00"
+          sub="Overshoot across 20-thread burst, stream & fail-mode"
           accent="lime"
         />
         <MetricCard
           label="Inline Block Latency"
-          value="10.7 ms"
-          sub="Median TestClient block time (11.9 ms p95)"
+          value="9.67 ms"
+          sub="Median live Uvicorn block (84.3% spend saved)"
           accent="coral"
         />
         <MetricCard
           label="Automated Tests"
-          value="24 Passed"
-          sub="Plus 2 pgvector integration tests in CI"
+          value="46 + 6"
+          sub="46 passed, 2 skipped (pytest) · 6 passed (Vitest)"
           accent="cyan"
         />
       </section>

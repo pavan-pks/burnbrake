@@ -446,7 +446,7 @@ def get_metrics() -> dict[str, Any]:
 
 def get_all_calls(limit: int = 30, include_prompts: bool = True) -> list[dict[str, Any]]:
     """Return the most recent intercepted LLM calls ordered by timestamp DESC."""
-    safe_limit = max(1, min(int(limit), 200))
+    safe_limit = max(1, min(int(limit), 2500))
     prompt_col = "prompt" if include_prompts else "'' AS prompt"
     timings_col = "gate_timings" if include_prompts else "NULL::jsonb AS gate_timings"
     with get_connection() as conn:
@@ -524,7 +524,7 @@ def get_redundant_pairs(agent_id: str, lookback_hours: int = 24) -> list[dict[st
               AND timestamp >= NOW() - (%s * INTERVAL '1 hour')
               AND embedding IS NOT NULL
             ORDER BY id DESC
-            LIMIT 100
+            LIMIT 2500
         )
         SELECT DISTINCT ON (b.id)
             a.id AS call_id_1,
@@ -584,7 +584,7 @@ def get_calls_for_agent(agent_id: str, lookback_hours: int = 24) -> list[dict[st
                 WHERE agent_id = %s
                   AND timestamp >= NOW() - (%s * INTERVAL '1 hour')
                 ORDER BY timestamp DESC, id DESC
-                LIMIT 120;
+                LIMIT 2500;
                 """,
                 (agent_id, hours),
             )
@@ -1222,3 +1222,74 @@ def delete_virtual_key_permanently(key_id: int) -> str:
                 return "active"
             cur.execute("DELETE FROM virtual_keys WHERE id = %s AND revoked = TRUE;", (key_id,))
             return "deleted" if cur.rowcount > 0 else "not_found"
+
+
+def seed_northstar_demo_db() -> dict[str, Any]:
+    """Reset and seed the Northstar Desk (~$840 recoverable overnight incident) in PostgreSQL."""
+    from psycopg2.extras import execute_values
+    from northstar_seed import NORTHSTAR_AGENT_ID, build_northstar_seed_rows
+    from proxy import compute_simulated_cost
+
+    policy, rows = build_northstar_seed_rows()
+    upsert_policy(**policy)
+
+    with get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute("DELETE FROM llm_calls WHERE agent_id = %s;", (NORTHSTAR_AGENT_ID,))
+            cur.execute("DELETE FROM reports WHERE agent_id = %s;", (NORTHSTAR_AGENT_ID,))
+            values = [
+                (
+                    r["run_id"],
+                    r["agent_id"],
+                    r["task_id"],
+                    r["prompt"],
+                    r["response"],
+                    r["model"],
+                    r["requested_model"],
+                    r["served_model"],
+                    bool(r["pricing_simulated"]),
+                    int(r["tokens_in"]),
+                    int(r["tokens_out"]),
+                    float(r["cost_usd"]),
+                    float(r["unprotected_cost_usd"]),
+                    float(r["saved_usd"]),
+                    bool(r["is_blocked"]),
+                    r["block_reason"],
+                    bool(r["would_have_blocked"]),
+                    int(r["latency_ms"]),
+                    _format_vector(r.get("embedding")),
+                    r["timestamp"],
+                )
+                for r in rows
+            ]
+            execute_values(
+                cur,
+                """
+                INSERT INTO llm_calls (
+                    run_id, agent_id, task_id, prompt, response,
+                    model, requested_model, served_model, pricing_simulated,
+                    tokens_in, tokens_out, cost_usd, unprotected_cost_usd, saved_usd,
+                    is_blocked, block_reason, would_have_blocked, latency_ms, embedding, timestamp
+                ) VALUES %s
+                """,
+                values,
+                template=(
+                    "(%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::vector, %s::timestamptz)"
+                ),
+                page_size=500,
+            )
+
+    loop_total = sum(r["cost_usd"] for r in rows[:1604])
+    duplicate_waste = loop_total - (4 * rows[0]["cost_usd"])
+    triage_spend = sum(r["cost_usd"] for r in rows[1604:])
+    triage_mini = 360 * compute_simulated_cost("gpt-4o-mini", 120_000, 17_282)
+    overspend = triage_spend - triage_mini
+
+    return {
+        "agent_id": NORTHSTAR_AGENT_ID,
+        "total_calls": len(rows),
+        "total_spend_usd": round(loop_total + triage_spend, 4),
+        "duplicate_loop_waste_usd": round(duplicate_waste, 4),
+        "overprovisioned_waste_usd": round(overspend, 4),
+        "total_recoverable_usd": round(duplicate_waste + overspend, 4),
+    }

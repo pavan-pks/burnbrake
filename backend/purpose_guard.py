@@ -27,6 +27,22 @@ _STOPWORDS = {
     "make", "write", "create", "please", "help", "task", "work", "user",
 }
 
+_ANALYTICS_PURPOSE_TRIGGERS = {
+    "sql", "analytics", "reporting", "report", "query", "database",
+    "revenue", "sales", "orders", "metrics", "bi", "dashboard",
+}
+
+_ANALYTICS_SYNONYMS = {
+    "order", "orders", "revenue", "sales", "customer", "customers",
+    "count", "total", "quarter", "week", "weekly", "month", "monthly",
+    "year", "yearly", "annual", "cohort", "average", "metrics", "metric",
+    "table", "tables", "query", "queries", "report", "reports",
+    "highest", "lowest", "breakdown", "summary", "spend", "growth",
+}
+
+_QUARTER_RE = re.compile(r"\bq[1-4]\b", re.IGNORECASE)
+_TOP_N_RE = re.compile(r"\btop\s+\d+\b", re.IGNORECASE)
+
 _INJECTION_PATTERNS = (
     re.compile(
         r"\b(?:ignore|disregard|forget|override|bypass)\b.{0,45}\b(?:instructions?|rules?|prompt|guidelines?|constraints?|triage|policy|invoice)\b",
@@ -101,6 +117,10 @@ def evaluate_purpose(
 
     p_tokens = _content_tokens(prompt_text)
     a_tokens = _content_tokens(purpose)
+    if a_tokens & _ANALYTICS_PURPOSE_TRIGGERS:
+        a_tokens = a_tokens | _ANALYTICS_SYNONYMS
+        if _QUARTER_RE.search(prompt_text or "") or _TOP_N_RE.search(prompt_text or ""):
+            p_tokens = p_tokens | {"analytics"}
     overlap = len(p_tokens & a_tokens)
 
     if embedding_fn is not None:

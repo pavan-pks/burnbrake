@@ -14,7 +14,10 @@ CHEAP_KEYWORDS = ("mini", "flash", "lite", "haiku", "8b", "instant")
 
 
 def select_audit_model() -> str:
-    """Prefer Groq when GROQ_API_KEY is configured (avoids Gemini geo-blocks on Render)."""
+    """Prefer AUDIT_LLM_MODEL if set, else Groq when GROQ_API_KEY is configured."""
+    override = os.getenv("AUDIT_LLM_MODEL", "").strip()
+    if override:
+        return override
     if os.getenv("GROQ_API_KEY", "").strip():
         return "groq/llama-3.1-8b-instant"
     return "gemini/gemini-3.5-flash-lite"
@@ -69,7 +72,7 @@ def model_router_node(state: BurnBrakeState) -> dict[str, Any]:
             if not c.get("is_blocked")
             and int(c["id"]) not in duplicate_ids
             and _is_expensive_model(c.get("model", ""))
-        ][:30]
+        ]
 
         if not expensive_calls:
             return {
@@ -77,12 +80,13 @@ def model_router_node(state: BurnBrakeState) -> dict[str, Any]:
                 "node_error": None,
             }
 
+        llm_batch = expensive_calls[:30]
         payload = [
             {
                 "call_id": int(c["id"]),
                 "prompt": str(c.get("prompt", ""))[:400],
             }
-            for c in expensive_calls
+            for c in llm_batch
         ]
 
         scoring_prompt = (
@@ -98,7 +102,7 @@ def model_router_node(state: BurnBrakeState) -> dict[str, Any]:
                 model=select_audit_model(),
                 messages=[{"role": "user", "content": scoring_prompt}],
                 num_retries=0,
-                timeout=10,
+                timeout=4,
             )
             raw_content = response.choices[0].message.content or "[]"
             scored_items = _extract_json_array(raw_content)
@@ -109,8 +113,13 @@ def model_router_node(state: BurnBrakeState) -> dict[str, Any]:
                     score = max(1, min(10, int(item["complexity"])))
                     scores_by_id[cid] = score
         except Exception:
-            for call in expensive_calls:
+            for call in llm_batch:
                 cid = int(call["id"])
+                scores_by_id[cid] = _heuristic_complexity_score(str(call.get("prompt") or ""))
+
+        for call in expensive_calls[30:]:
+            cid = int(call["id"])
+            if cid not in scores_by_id:
                 scores_by_id[cid] = _heuristic_complexity_score(str(call.get("prompt") or ""))
 
         flags: list[ModelRouterFlag] = []

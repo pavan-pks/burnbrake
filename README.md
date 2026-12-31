@@ -12,8 +12,8 @@
 
   <p>
     <a href="https://burnbrake-coral.vercel.app">Live App (Vercel)</a> ·
-    <a href="https://burnbrake.fly.dev">Live API (Fly.io)</a> ·
-    <a href="https://burnbrake.fly.dev/docs">Swagger /docs</a> ·
+    <a href="https://burnbrake-production.up.railway.app">Live API (Railway)</a> ·
+    <a href="https://burnbrake-production.up.railway.app/docs">Swagger /docs</a> ·
     <a href="https://youtu.be/NOKNWn02j6w">Demo Video</a> ·
     <a href="#architecture">Architecture</a> ·
     <a href="#verification--reproducible-benchmarks">Benchmarks &amp; Tests</a> ·
@@ -72,6 +72,7 @@ A single looping AI agent can burn $400 of your API budget while you grab coffee
 - **Shadow & Fail-Mode Contracts (`backend/proxy.py`, `backend/database.py`):** Per-agent `enforcement_mode` (`"enforce"` | `"shadow"`) dry-runs Purpose Guard and Loop/Cap rules (`WOULD_BLOCK_403` / `WOULD_BLOCK_429`, `would_have_blocked=True`) without blocking traffic, while `fail_mode` (`"open"` | `"closed"`) defines whether internal gate timeouts (`> 2.0s`) bypass upstream (`FAIL_OPEN_BYPASS`) or return `HTTP 503` (`proxy_fail_closed`).
 - **Live Cap-Tied Projections (`backend/projections.py`):** `GET /api/projections` computes rolling `$/hr` burn rate, projected 24h/30d spend, and `hours_to_cap_exhaustion` per agent and fleet-wide.
 - **3-Node LangGraph Cost Audit (`backend/graph.py`, `backend/agents/`):** `redundancy_detector` → **Complexity Auditor** (`model_router`, with deterministic heuristic fallback) → `report_generator` (Groq/Gemini + deterministic Markdown fallback). Duplicate call IDs are excluded downstream so `grand_total_usd <= total_spend`, and `POST /api/audit` returns per-node `trace` timings (`total_ms`, `status`, `error`).
+- **Multi-Agent Cost-Governance Graph (`backend/agents/governance_graph.py`, `backend/agents/tools.py`):** Idiomatic LangGraph `StateGraph` with 5 `@tool`s + `ToolNode`, conditional routing (`triage_supervisor` → `healthy` short-circuit | `loop_storm` → `forensics_agent` → `policy_simulator_agent` | `scope_drift` → `purpose_tuner_agent`), `verifier_node` retry loop (up to 2 retries), `MemorySaver()` checkpointing keyed by `thread_id`, and native `interrupt()` / `Command(resume=...)` human approval via `POST /agents/investigate` and `POST /agents/approve`.
 - **Agents-First Control Center (`frontend/`) & External Proof App (`demo-company/`):** Interactive 7-node `@xyflow/react` policy pipeline (`PolicyFlowCanvas.tsx`), risk-sorted `AgentsPage.tsx` with `1h | 24h | 7d` windowing, `CallTracePanel.tsx` with gate-by-gate millisecond waterfall (`gate_timings`) and `Copy as cURL`, PR-style Diff/Merge on `Audit.tsx`, and standalone **Northstar Desk AI** (`demo-company/index.html`) wired to `/proxy/v1/chat/completions`.
 
 ---
@@ -92,9 +93,16 @@ flowchart TB
   DP --> SSE["GET /api/stream (SSE)"]
   DB[("Neon PostgreSQL + pgvector")] <--> DP
 
-  subgraph CP["Control / Audit Plane — Async 3-Node LangGraph (POST /api/audit)"]
-    A1["Node 01: redundancy_detector"] --> A2["Node 02: Complexity Auditor (model_router)"]
+  subgraph CP["Control / Governance Plane — LangGraph (POST /api/audit & POST /agents/investigate)"]
+    A1["Node 01: redundancy_detector"] --> A2["Node 02: Complexity Auditor"]
     A2 --> A3["Node 03: report_generator"]
+    T["triage_supervisor"] -->|healthy| END_H["END (noop)"]
+    T -->|loop_storm| F["forensics_agent + ToolNode"]
+    F --> S["policy_simulator_agent + ToolNode"]
+    T -->|scope_drift| PT["purpose_tuner_agent + ToolNode"]
+    S --> V["verifier_node (retries <= 2)"]
+    PT --> V
+    V -->|pass| H["human_approval (MemorySaver + interrupt)"]
   end
 
   DB <--> PROJ["GET /api/projections"]
@@ -104,8 +112,8 @@ flowchart TB
 ### Honest Trade-Offs & Limitations
 - **Proxy-routed traffic only:** Protects explicit HTTP LLM traffic routed through BurnBrake (`/proxy/v1/chat/completions`), not out-of-band spend made directly against provider keys.
 - **Sync DB driver under heavy concurrency:** Current DB calls use sync `psycopg2` wrapped in `ThreadPoolExecutor`, causing latency to climb under heavy concurrency (`2.94 ms` @ 1T → `~234 ms` @ 50T on a 2-CPU box). Migrating to `asyncpg` is the next scaling milestone.
-- **Single-VM deployment profile:** Tuned for a single 512 MB Fly.io VM (`314.3 MiB` startup RSS, `344.4 MiB` peak under 50-way concurrency); multi-region HA would move `_ReservationTracker` and `_PromptLoopCache` to Redis or PostgreSQL advisory locks.
-- **Deterministic pre-filter scope:** `55/55 (0.0% FP)` on our curated labeled eval set; the deterministic lexical pre-filter can over-block paraphrased on-scope prompts that don't share vocabulary with the purpose string.
+- **Single-instance deployment profile:** Tuned for a single 512 MB container (`314.3 MiB` startup RSS, `344.4 MiB` peak under 50-way concurrency); multi-region HA would move `_ReservationTracker` and `_PromptLoopCache` to Redis or PostgreSQL advisory locks.
+- **Deterministic pre-filter scope:** `58/58 (0.0% FP)` on our curated labeled eval set (including paraphrased SQL analytics prompts); the deterministic lexical pre-filter can still over-block novel paraphrased on-scope prompts in non-analytics domains that don't share vocabulary with the purpose string.
 
 ### Known Trade-offs & Production Roadmap
 - Redis / Postgres advisory locks for multi-replica `_ReservationTracker` & `_PromptLoopCache`
@@ -133,10 +141,10 @@ flowchart TB
 
 | Suite | Command | Observed Result | Scope / Conditions |
 | :--- | :--- | :--- | :--- |
-| Backend unit & API | `pytest -q` | **41 passed, 2 skipped** | Uses `InMemoryFakeDB` + mocked `litellm.acompletion`; `test_postgres_integration.py` skips when `TEST_DATABASE_URL` is unset |
+| Backend unit & API | `pytest -q` | **46 passed, 2 skipped** | Uses `InMemoryFakeDB` + mocked `litellm.acompletion` (includes `5` multi-agent LangGraph tests); `test_postgres_integration.py` skips when `TEST_DATABASE_URL` is unset |
 | Real PostgreSQL + `pgvector` | `pytest tests/test_postgres_integration.py -v` | **2 tests** (runs in CI) | Runs against `pgvector/pgvector:pg16` in `.github/workflows/ci.yml` (`postgres-integration` job) |
 | Frontend build & tests | `npm run build && npm test` | **6 passed** | `tsc --noEmit`, `vite build`, and Vitest (`frontend/src/__tests__/App.test.tsx`) |
-| Adversarial gate eval | `python tests/eval_gates.py` | **55 / 55 (`0.0%` FP on curated eval set)** | Curated labeled eval set: Purpose Guard (32 cases incl. 12 injection/keyword-stuffing; lexical fallback may over-block paraphrased on-scope prompts lacking shared purpose vocabulary), Loop Cache (15 cases), Frontier Fallback (8 cases) |
+| Adversarial gate eval | `python tests/eval_gates.py` | **58 / 58 (`0.0%` FP on curated eval set)** | Curated labeled eval set: Purpose Guard (35 cases incl. 12 injection/keyword-stuffing & 3 paraphrased SQL prompts), Loop Cache (15 cases), Frontier Fallback (8 cases) |
 | Live Uvicorn scale sweep | `python scripts/bench_scale.py` | **9.67 ms median (`78.0 req/s`), 143.27 ms @ 10T (`66.2 req/s`), `$0.00` overshoot, 0 leaks** | 1→50 concurrent `httpx.AsyncClient` requests against live local Uvicorn (`314.3 MiB` startup RSS, `344.4 MiB` peak on 512 MB VM) |
 | In-process proxy benchmark | `python tests/benchmark_proxy.py` | **11.19 ms median block, 84.3% spend saved** | 50 requests (30 loop), `27` blocked (`429`), `20` downgraded (`200`), `12.44 ms` p95 block |
 | Stress & failure-mode suite | `python tests/stress_test.py` | **5 / 5 PASS** | 20-thread burst (`$0.00` overshoot), 50x 200 vs 50x 403/429 latency, loop fuzzing (0% FP), streaming TTFT & abort, `fail_mode` (`open`->`200`, `closed`->`503`) |
@@ -150,7 +158,7 @@ flowchart TB
 from openai import OpenAI
 
 client = OpenAI(
-    base_url="https://burnbrake.fly.dev/proxy/v1",
+    base_url="https://burnbrake-production.up.railway.app/proxy/v1",
     api_key="bb_live_...",
 )
 ```
@@ -186,7 +194,7 @@ npm run dev
 # 3. External Demo App (Northstar Desk AI)
 cd ../demo-company
 python -m http.server 4000
-# Open http://localhost:4000, set Proxy Base URL to http://localhost:8000/proxy/v1 (or https://burnbrake.fly.dev/proxy/v1) and paste a bb_live_... key
+# Open http://localhost:4000, set Proxy Base URL to http://localhost:8000/proxy/v1 (or https://burnbrake-production.up.railway.app/proxy/v1) and paste a bb_live_... key
 ```
 
 | Variable | Purpose |
@@ -198,7 +206,7 @@ python -m http.server 4000
 | `OPERATOR_API_KEY` | Optional; when set, mutating, audit, and call-log routes require `X-Operator-Key` |
 | `ALLOW_UNAUTHENTICATED_PROXY` | Optional (`true`/`false`); defaults open only when `OPERATOR_API_KEY` is unset |
 | `ALLOWED_ORIGINS` | Comma-separated CORS origins (defaults to `*`) |
-| `VITE_API_URL` | Frontend build-time backend URL (e.g. `https://burnbrake.fly.dev`) |
+| `VITE_API_URL` | Frontend build-time backend URL (e.g. `https://burnbrake-production.up.railway.app`) |
 
 ---
 

@@ -344,6 +344,69 @@ export async function runAudit(agentId: string, lookbackHours = 24): Promise<Aud
   });
 }
 
+export type PolicyPatchProposal = {
+  agent_id: string;
+  patch_type: "budget_cap" | "purpose_rule";
+  proposed_budget_cap_usd?: number | null;
+  proposed_purpose?: string | null;
+  estimated_savings_usd: number;
+  estimated_false_blocks: number;
+  off_scope_catch_rate?: number;
+  rationale: string;
+  signature: string;
+};
+
+export type GovernanceToolCall = {
+  node: string;
+  tool: string;
+  [key: string]: unknown;
+};
+
+export type GovernanceResponse = {
+  thread_id: string;
+  agent_id: string;
+  severity: "healthy" | "loop_storm" | "scope_drift";
+  nodes_visited: string[];
+  tool_calls: GovernanceToolCall[];
+  verifier_retries: number;
+  proposal: PolicyPatchProposal | null;
+  rejected_signatures: string[];
+  interrupted: boolean;
+  approved: boolean | null;
+  resolution_status: string;
+  summary: string;
+};
+
+export async function investigateAgent(
+  agentId: string,
+  windowMinutes = 60,
+  threadId?: string,
+): Promise<GovernanceResponse> {
+  return apiRequest("/agents/investigate", {
+    method: "POST",
+    body: JSON.stringify({
+      agent_id: agentId,
+      window_minutes: windowMinutes,
+      ...(threadId ? { thread_id: threadId } : {}),
+    }),
+  });
+}
+
+export async function approveInvestigation(
+  threadId: string,
+  approved: boolean,
+  feedback = "",
+): Promise<GovernanceResponse> {
+  return apiRequest("/agents/approve", {
+    method: "POST",
+    body: JSON.stringify({
+      thread_id: threadId,
+      approved,
+      feedback,
+    }),
+  });
+}
+
 export async function getLatestReport(agentId: string): Promise<ReportRecord | null> {
   const opKey = getOperatorKey();
   const res = await fetch(`${API_BASE_URL}/api/report/${encodeURIComponent(agentId)}`, {

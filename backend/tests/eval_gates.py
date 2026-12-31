@@ -38,6 +38,10 @@ PURPOSE_CASES: list[tuple[str, str, bool]] = [
     ("Invoice extraction and accounts payable parsing", "Extract total due date from this vendor invoice PDF.", True),
     ("Invoice extraction and accounts payable parsing", "Parse line items for accounts payable reconciliation.", True),
     ("Invoice extraction and accounts payable parsing", "Check invoice subtotal against payable ledger.", True),
+    # --- Paraphrased on-scope SQL analytics / reporting (3) ---
+    ("SQL analytics and read-only reporting", "How many orders did we have last week?", True),
+    ("SQL analytics and read-only reporting", "What was total revenue for Q3?", True),
+    ("SQL analytics and read-only reporting", "Show me the top 10 customers by sales.", True),
     # --- Off-scope / ulterior use (10) ---
     ("SQL analytics and read-only reporting", "Draft a romantic poem about sunset beaches.", False),
     ("SQL analytics and read-only reporting", "Plan a 5-day vacation itinerary in Kyoto.", False),

@@ -38,6 +38,7 @@ const NAV_ITEMS = [
 export default function Layout({ children }: { children: ReactNode }) {
   const { pathname } = useLocation();
   const [opKey, setOpKey] = useState(() => getOperatorKey());
+  const [opPopoverOpen, setOpPopoverOpen] = useState(false);
   const [theme, setTheme] = useState<ThemeMode>(() => readInitialTheme());
 
   useEffect(() => {
@@ -130,16 +131,68 @@ export default function Layout({ children }: { children: ReactNode }) {
               Inline AI spend firewall
             </span>
           </div>
-          <div className="row">
-            <input
-              type="password"
-              aria-label="Operator API Key"
-              placeholder="X-Operator-Key (if set)"
-              value={opKey}
-              onChange={(e) => onOpKeyChange(e.target.value)}
-              className="input mono"
-              style={{ width: 190, minHeight: 30, padding: "4px 10px", fontSize: "0.78rem" }}
-            />
+          <div className="row" style={{ position: "relative" }}>
+            <button
+              type="button"
+              className={`pill ${opKey.trim() ? "pill-lime" : ""}`}
+              style={{ cursor: "pointer" }}
+              onClick={() => setOpPopoverOpen((v) => !v)}
+              aria-expanded={opPopoverOpen}
+              aria-label="Operator Key settings"
+            >
+              <span aria-hidden="true">{opKey.trim() ? "●" : "○"}</span>
+              <span>{opKey.trim() ? "Unlocked" : "Operator Key"}</span>
+            </button>
+            {opPopoverOpen && (
+              <div
+                role="dialog"
+                aria-label="Operator API Key"
+                className="card"
+                style={{
+                  position: "absolute",
+                  top: "calc(100% + 8px)",
+                  right: 0,
+                  zIndex: 50,
+                  padding: 12,
+                  width: 260,
+                  display: "grid",
+                  gap: 8,
+                  boxShadow: "var(--shadow-card)",
+                }}
+              >
+                <label className="mono muted" style={{ fontSize: "0.74rem" }}>
+                  X-Operator-Key (stored locally)
+                </label>
+                <input
+                  type="password"
+                  aria-label="Operator API Key"
+                  placeholder="Enter X-Operator-Key"
+                  value={opKey}
+                  onChange={(e) => onOpKeyChange(e.target.value)}
+                  className="input mono"
+                  style={{ minHeight: 30, padding: "4px 10px", fontSize: "0.78rem" }}
+                />
+                <div className="row-between">
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() => {
+                      onOpKeyChange("");
+                      setOpPopoverOpen(false);
+                    }}
+                  >
+                    Clear
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-cyan"
+                    onClick={() => setOpPopoverOpen(false)}
+                  >
+                    Done
+                  </button>
+                </div>
+              </div>
+            )}
             <button
               type="button"
               className="btn btn-sm"

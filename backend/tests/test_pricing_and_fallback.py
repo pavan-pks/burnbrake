@@ -83,6 +83,7 @@ def test_groq_pricing_downgrade_and_audit_model_selection(monkeypatch):
     assert round(versatile_cost, 4) == 1.38
     assert proxy_mod._downgraded_model_for_key("llama-3.3-70b-versatile", "gsk_test_123") == "groq/llama-3.1-8b-instant"
 
+    monkeypatch.delenv("AUDIT_LLM_MODEL", raising=False)
     monkeypatch.setenv("GROQ_API_KEY", "gsk_live_abc")
     assert select_audit_model() == "groq/llama-3.1-8b-instant"
 

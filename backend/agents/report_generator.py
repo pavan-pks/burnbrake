@@ -83,7 +83,7 @@ def report_generator_node(state: BurnBrakeState) -> dict[str, Any]:
         primary_model = os.getenv("AUDIT_LLM_MODEL", "").strip() or select_audit_model()
         candidates: list[str] = [primary_model]
         if primary_model.startswith("groq/"):
-            candidates.append("groq/llama-3.3-70b-versatile")
+            candidates.extend(["groq/openai/gpt-oss-20b", "groq/llama-3.3-70b-versatile"])
         if os.getenv("GEMINI_API_KEY", "").strip():
             candidates.extend(["gemini/gemini-2.5-flash", "gemini/gemini-3.5-flash-lite"])
         if os.getenv("OPENAI_API_KEY", "").strip():
@@ -97,7 +97,7 @@ def report_generator_node(state: BurnBrakeState) -> dict[str, Any]:
                     model=model_name,
                     messages=[{"role": "user", "content": prompt}],
                     num_retries=0,
-                    timeout=10,
+                    timeout=4,
                 )
                 markdown = (response.choices[0].message.content or "").strip()
                 if markdown:

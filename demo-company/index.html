@@ -122,7 +122,7 @@
         <div class="grid">
           <div>
             <label for="proxyUrl">BurnBrake Proxy Base URL</label>
-            <input id="proxyUrl" class="mono" value="http://localhost:8000/proxy/v1" />
+            <input id="proxyUrl" class="mono" value="https://burnbrake-production.up.railway.app/proxy/v1" />
           </div>
           <div>
             <label for="virtualKey">Virtual Key (bb_live_...)</label>
@@ -145,10 +145,10 @@
         </div>
 
         <div class="card">
-          <h2>2. Simulate Retry Loop Bug (5x)</h2>
-          <p>Fires 5 identical prompts rapidly. BurnBrake allows the first 3 and blocks #4–#5 with HTTP 429.</p>
-          <button class="danger" onclick="runLoopBug()">
-            Trigger 5x Agent Retry Loop
+          <h2>2. Run Loop Simulation (5x)</h2>
+          <p>Fires 5 identical support-ticket prompts rapidly. BurnBrake allows the first 3 and blocks #4–#5 with HTTP 429.</p>
+          <button id="runLoopSimBtn" class="danger" onclick="runLoopBug()">
+            Run Loop Simulation
           </button>
         </div>
 
@@ -214,8 +214,9 @@
             appendLog(`HTTP ${res.status} (${code}) in ${ms}ms -> ${msg}`, true);
           } else {
             const served = data?.burnbrake?.served_model || data?.model || model;
+            const cost = typeof data?.burnbrake?.cost_usd === "number" ? ` · $${data.burnbrake.cost_usd.toFixed(4)}` : "";
             const downgraded = data?.burnbrake?.downgraded ? " [DOWNGRADED]" : "";
-            appendLog(`HTTP 200 (${served}${downgraded}) in ${ms}ms -> "${prompt.slice(0, 52)}..."`, false);
+            appendLog(`HTTP 200 (${served}${downgraded}${cost}) in ${ms}ms -> "${prompt.slice(0, 52)}..."`, false);
           }
         } catch (err) {
           appendLog(`Network error: ${err.message}`, true);
@@ -232,10 +233,16 @@
       }
 
       async function runLoopBug() {
+        const btn = document.getElementById("runLoopSimBtn");
+        if (btn) btn.disabled = true;
         const loopPrompt = "Fetch status for customer order #90412 in support queue.";
-        for (let i = 1; i <= 5; i++) {
-          appendLog(`Dispatching retry #${i}/5...`, false);
-          await callBurnBrake(loopPrompt);
+        try {
+          for (let i = 1; i <= 5; i++) {
+            appendLog(`Dispatching loop retry #${i}/5...`, false);
+            await callBurnBrake(loopPrompt);
+          }
+        } finally {
+          if (btn) btn.disabled = false;
         }
       }
     </script>

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { Link } from "react-router-dom";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import {
@@ -10,16 +11,19 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
+import GovernanceGraphCanvas from "@/components/GovernanceGraphCanvas";
 import MetricCard from "@/components/MetricCard";
 import SectionCard from "@/components/SectionCard";
 import { IconPlay } from "@/components/Icons";
 import {
+  approveInvestigation,
   getAgents,
   getLatestReport,
+  investigateAgent,
   runAudit,
-  savePolicy,
   type AgentPolicy,
   type AuditResponse,
+  type GovernanceResponse,
   type ReportRecord,
 } from "@/lib/api";
 
@@ -32,16 +36,10 @@ export default function Audit() {
   const [agentId, setAgentId] = useState("");
   const [audit, setAudit] = useState<AuditResponse | null>(null);
   const [report, setReport] = useState<ReportRecord | null>(null);
+  const [govResult, setGovResult] = useState<GovernanceResponse | null>(null);
   const [running, setRunning] = useState(false);
-  const [merging, setMerging] = useState(false);
-  const [discarded, setDiscarded] = useState(false);
-  const [decisions, setDecisions] = useState<Record<string, boolean>>({
-    breaker_enabled: true,
-    auto_downgrade: true,
-    budget_limit_usd: false,
-  });
+  const [approving, setApproving] = useState<"approve" | "reject" | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
 
   useEffect(() => {
     getAgents()
@@ -54,123 +52,51 @@ export default function Audit() {
 
   useEffect(() => {
     if (!agentId) return;
-    setDiscarded(false);
-    setDecisions({
-      breaker_enabled: true,
-      auto_downgrade: true,
-      budget_limit_usd: false,
-    });
+    setGovResult(null);
+    setAudit(null);
+    setError(null);
     getLatestReport(agentId)
       .then((r) => setReport(r))
       .catch(() => setReport(null));
   }, [agentId]);
 
-  const onRun = async () => {
+  const onRunPipeline = async () => {
     if (!agentId || running) return;
     setRunning(true);
     setError(null);
-    setNotice(null);
-    setDiscarded(false);
-    setDecisions({
-      breaker_enabled: true,
-      auto_downgrade: true,
-      budget_limit_usd: false,
-    });
-
     try {
-      const res = await runAudit(agentId, 24);
-      setAudit(res);
+      const [auditRes, govRes] = await Promise.all([
+        runAudit(agentId, 24),
+        investigateAgent(agentId, 1440, govResult?.thread_id),
+      ]);
+      setAudit(auditRes);
+      setGovResult(govRes);
       const latest = await getLatestReport(agentId).catch(() => null);
       if (latest) setReport(latest);
-      const msLabel = res.trace ? ` in ${res.trace.total_ms.toFixed(1)} ms` : "";
-      setNotice(`Completed 3-node LangGraph audit for ${agentId}${msLabel}`);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Audit failed");
+      setError(err instanceof Error ? err.message : "Audit & investigation failed");
     } finally {
       setRunning(false);
     }
   };
 
-  const selectedAgent = useMemo(
-    () => agents.find((a) => a.agent_id === agentId) ?? null,
-    [agents, agentId],
-  );
-
-  const loopWaste = audit?.redundancy_output.total_waste_usd ?? report?.total_waste_usd ?? 0;
-  const overspend = audit?.router_output.total_overspend_usd ?? report?.total_overspend_usd ?? 0;
-  const recoverable =
-    audit?.report_output?.grand_total_usd ?? report?.grand_total_usd ?? loopWaste + overspend;
-
-  const proposedChanges = useMemo(() => {
-    if (!selectedAgent) return [];
-    const currentCap = Number(selectedAgent.budget_limit_usd ?? 1);
-    const tightenedCap = Math.max(
-      0.5,
-      Number((Math.max(selectedAgent.spend_usd || 0, 0.25) * 2).toFixed(2)),
-    );
-    const proposedCap = tightenedCap < currentCap ? tightenedCap : Math.max(0.5, Number((currentCap * 0.8).toFixed(2)));
-
-    return [
-      {
-        field: "breaker_enabled" as const,
-        label: "Loop Breaker",
-        currentVal: selectedAgent.breaker_enabled ? "On" : "Off",
-        proposedVal: "On",
-        reason: `${audit?.redundancy_output.flags.length ?? 0} loop/bloat flags detected`,
-        savings: usd(loopWaste),
-        applyPatch: { breaker_enabled: true },
-      },
-      {
-        field: "auto_downgrade" as const,
-        label: "Fast-Path Downgrade",
-        currentVal: selectedAgent.auto_downgrade ? "On" : "Off",
-        proposedVal: "On",
-        reason: `${audit?.router_output.flags.length ?? 0} overprovisioned calls`,
-        savings: usd(overspend),
-        applyPatch: { auto_downgrade: true },
-      },
-      {
-        field: "budget_limit_usd" as const,
-        label: "Budget Cap",
-        currentVal: `$${currentCap.toFixed(2)}`,
-        proposedVal: `$${proposedCap.toFixed(2)}`,
-        reason: "Tighten cap around observed spend headroom",
-        savings: "Cap risk",
-        applyPatch: { budget_limit_usd: proposedCap },
-      },
-    ];
-  }, [selectedAgent, audit, loopWaste, overspend]);
-
-  const acceptedCount = proposedChanges.filter((c) => Boolean(decisions[c.field])).length;
-
-  const onMergeSelected = async () => {
-    if (!selectedAgent || acceptedCount === 0) return;
-    setMerging(true);
+  const onApproveGovernance = async (approved: boolean) => {
+    if (!govResult?.thread_id || approving) return;
+    setApproving(approved ? "approve" : "reject");
     setError(null);
     try {
-      let nextPolicy = {
-        is_paused: selectedAgent.is_paused,
-        budget_limit_usd: selectedAgent.budget_limit_usd,
-        rate_limit_rpm: selectedAgent.rate_limit_rpm,
-        breaker_enabled: selectedAgent.breaker_enabled,
-        auto_downgrade: selectedAgent.auto_downgrade,
-        allowed_purpose: selectedAgent.allowed_purpose,
-        enforcement_mode: selectedAgent.enforcement_mode ?? "enforce",
-        fail_mode: selectedAgent.fail_mode ?? "open",
-      };
-      for (const ch of proposedChanges) {
-        if (decisions[ch.field]) {
-          nextPolicy = { ...nextPolicy, ...ch.applyPatch };
-        }
-      }
-      await savePolicy(selectedAgent.agent_id, nextPolicy);
-      const refreshed = await getAgents();
-      setAgents(refreshed);
-      setNotice(`Merged ${acceptedCount} policy change(s) into ${selectedAgent.agent_id}.`);
+      const res = await approveInvestigation(
+        govResult.thread_id,
+        approved,
+        approved ? "Approved via Cost Audit" : "Rejected via Cost Audit",
+      );
+      setGovResult(res);
+      const refreshed = await getAgents().catch(() => null);
+      if (refreshed) setAgents(refreshed);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to merge policy changes");
+      setError(err instanceof Error ? err.message : "Failed to submit approval decision");
     } finally {
-      setMerging(false);
+      setApproving(null);
     }
   };
 
@@ -187,58 +113,74 @@ export default function Audit() {
   };
 
   const onCopyJson = async () => {
-    const payload = audit ?? report;
-    if (!payload) return;
+    const payload = { audit: audit ?? report, governance: govResult };
     try {
       await navigator.clipboard.writeText(JSON.stringify(payload, null, 2));
-      setNotice("Copied audit JSON");
     } catch {
       setError("Could not copy JSON");
     }
   };
 
-  const markdown = audit?.report_output?.markdown || report?.markdown || "";
+  const selectedAgent = useMemo(
+    () => agents.find((a) => a.agent_id === agentId) ?? null,
+    [agents, agentId],
+  );
+
+  const loopWaste = audit?.redundancy_output.total_waste_usd ?? report?.total_waste_usd ?? 0;
+  const overspend = audit?.router_output.total_overspend_usd ?? report?.total_overspend_usd ?? 0;
+  const recoverable =
+    audit?.report_output?.grand_total_usd ?? report?.grand_total_usd ?? loopWaste + overspend;
 
   const wasteChartData = [
     { category: "Duplicate loops", usd: Number(loopWaste.toFixed(4)) },
     { category: "Overprovisioned models", usd: Number(overspend.toFixed(4)) },
   ];
 
-  const traceByNode = new Map(
-    (audit?.trace?.nodes ?? []).map((n) => [n.node, n]),
+  const markdown = audit?.report_output?.markdown || report?.markdown || "";
+
+  const dedupedNodes = useMemo(
+    () =>
+      (govResult?.nodes_visited ?? []).filter(
+        (node, idx, arr) => idx === 0 || node !== arr[idx - 1],
+      ),
+    [govResult],
   );
 
-  const STAGES = [
-    {
-      num: "01",
-      key: "redundancy_detector",
-      name: "Redundancy detector",
-      desc: "Scans 24h calls with bounded pgvector cosine similarity to isolate repeated loop pairs.",
-    },
-    {
-      num: "02",
-      key: "model_router",
-      name: "Complexity Auditor",
-      desc: "Scores non-duplicate expensive calls (1-10) via Groq/Gemini without double-counting.",
-    },
-    {
-      num: "03",
-      key: "report_generator",
-      name: "Report generator",
-      desc: "Writes a CFO-ready Markdown brief with dollar impact and recommended policy fixes.",
-    },
-  ];
+  const isNoOpProposal = Boolean(
+    govResult?.proposal?.patch_type === "budget_cap" &&
+      govResult.proposal.proposed_budget_cap_usd != null &&
+      selectedAgent &&
+      Math.abs(govResult.proposal.proposed_budget_cap_usd - selectedAgent.budget_limit_usd) < 1e-4,
+  );
 
   return (
     <>
-      <header className="row-between">
+      <header className="row-between" style={{ flexWrap: "wrap", gap: 12 }}>
         <div>
-          <h1>Cost Audit</h1>
+          <h1>Closed-Loop Cost Audit &amp; Governance</h1>
           <p>
-            Run the 3-node LangGraph workflow to quantify wasted spend and apply fixes in one click.
+            Run the pgvector cost autopsy, triage severity, simulate policy fixes, and approve patches with LangGraph.
           </p>
         </div>
-        <div className="row">
+        <div className="row" style={{ flexWrap: "wrap", gap: 8 }}>
+          {govResult && (
+            <>
+              <span
+                className={`pill ${
+                  govResult.severity === "healthy"
+                    ? "pill-lime"
+                    : govResult.severity === "scope_drift"
+                      ? "pill-amber"
+                      : "pill-red"
+                }`}
+              >
+                {govResult.severity}
+              </span>
+              <span className="pill numeric mono">
+                Verifier Retries: {govResult.verifier_retries}
+              </span>
+            </>
+          )}
           <select
             aria-label="Select agent"
             className="select mono"
@@ -260,10 +202,10 @@ export default function Audit() {
             type="button"
             className="btn btn-cyan"
             disabled={!agentId || running}
-            onClick={() => void onRun()}
+            onClick={() => void onRunPipeline()}
           >
             <IconPlay />
-            <span>{running ? "Running audit..." : "Run Audit"}</span>
+            <span>{running ? "Running pipeline..." : "Run Audit & Investigate"}</span>
           </button>
         </div>
       </header>
@@ -273,79 +215,41 @@ export default function Audit() {
           {error}
         </div>
       )}
-      {notice && (
-        <div role="status" className="alert-ok">
-          {notice}
+
+      <GovernanceGraphCanvas
+        agentId={agentId}
+        auditDone={Boolean(audit)}
+        auditMs={audit?.trace?.total_ms}
+        govResult={govResult}
+        running={running}
+      />
+
+      {govResult && (
+        <div className="card row-between" style={{ padding: "10px 16px", flexWrap: "wrap", gap: 8 }}>
+          <div className="row" style={{ flexWrap: "wrap", gap: 6 }}>
+            {dedupedNodes.map((node, idx) => (
+              <span key={`${node}-${idx}`} className="row" style={{ gap: 6 }}>
+                <span className="pill mono" style={{ fontSize: "0.78rem" }}>
+                  {node}
+                </span>
+                {idx < dedupedNodes.length - 1 && (
+                  <span className="muted" aria-hidden="true">→</span>
+                )}
+              </span>
+            ))}
+          </div>
+          <div className="row" style={{ gap: 8 }}>
+            {audit?.trace && (
+              <span className="pill pill-lime numeric mono">
+                Autopsy: {audit.trace.total_ms.toFixed(1)} ms
+              </span>
+            )}
+            <span className="mono muted" style={{ fontSize: "0.78rem" }}>
+              thread: {govResult.thread_id}
+            </span>
+          </div>
         </div>
       )}
-
-      {audit?.trace && (
-        <div className="row-between card" style={{ padding: "12px 18px" }}>
-          <span className="mono" style={{ fontSize: "0.82rem", color: "var(--ink-secondary)" }}>
-            LangGraph execution trace
-          </span>
-          <span className="pill pill-lime numeric mono">
-            Total runtime: {audit.trace.total_ms.toFixed(1)} ms
-          </span>
-        </div>
-      )}
-
-      <ol className="pipeline" aria-label="LangGraph audit pipeline">
-        {STAGES.map((st) => {
-          const nodeTrace = traceByNode.get(st.key);
-          const status = running
-            ? "running"
-            : nodeTrace
-              ? nodeTrace.status === "error"
-                ? "error"
-                : "done"
-              : "idle";
-          return (
-            <li
-              key={st.num}
-              className={`stage${
-                status === "running"
-                  ? " stage-active"
-                  : status === "done"
-                    ? " stage-done"
-                    : ""
-              }`}
-            >
-              <div className="row-between">
-                <span className="mono" style={{ fontSize: "0.8rem", fontWeight: 500 }}>
-                  Node {st.num}
-                </span>
-                <span
-                  className={`pill ${
-                    status === "running"
-                      ? "pill-cyan"
-                      : status === "done"
-                        ? "pill-lime"
-                        : status === "error"
-                          ? "pill-coral"
-                          : ""
-                  }`}
-                >
-                  {status === "running"
-                    ? "Running"
-                    : status === "done"
-                      ? "OK"
-                      : status === "error"
-                        ? "Error"
-                        : "Idle"}
-                </span>
-              </div>
-              <h3 style={{ marginTop: 8 }}>{st.name}</h3>
-              <p style={{ marginTop: 6, fontSize: "0.85rem" }}>{st.desc}</p>
-              {nodeTrace?.error && (
-                <p style={{ marginTop: 6, fontSize: "0.78rem", color: "var(--neon-coral)" }}>
-                  {nodeTrace.error}
-                </p>
-              )}
-            </li>
-          );
-        })}
-      </ol>
 
       <section className="grid-3">
         <MetricCard label="Loop and bloat waste" value={usd(loopWaste)} accent="cyan" />
@@ -353,164 +257,235 @@ export default function Audit() {
         <MetricCard label="Total recoverable" value={usd(recoverable)} accent="lime" />
       </section>
 
-      <section className="grid-2">
-        <SectionCard title="Waste breakdown" subtitle="Recoverable USD by root cause">
-          <div style={{ width: "100%", height: 220 }}>
-            <ResponsiveContainer>
-              <BarChart data={wasteChartData}>
-                <CartesianGrid stroke="rgba(255,255,255,0.06)" strokeDasharray="3 3" />
-                <XAxis dataKey="category" tick={{ fontSize: 12, fill: "#7c8aa0" }} />
-                <YAxis tick={{ fontSize: 12, fill: "#7c8aa0" }} />
-                <Tooltip
-                  contentStyle={{
-                    backgroundColor: "#0e121a",
-                    border: "1px solid rgba(255,255,255,0.14)",
-                    borderRadius: "8px",
-                    color: "#f1f5f9",
-                  }}
-                />
-                <Bar dataKey="usd" name="Recoverable ($)" fill="#fb7185" radius={[4, 4, 0, 0]} animationDuration={650} />
-              </BarChart>
-            </ResponsiveContainer>
-          </div>
-        </SectionCard>
+      <SectionCard title="Waste breakdown" subtitle="Recoverable USD by root cause">
+        <div style={{ width: "100%", height: 220 }}>
+          <ResponsiveContainer>
+            <BarChart data={wasteChartData}>
+              <CartesianGrid stroke="rgba(255,255,255,0.06)" strokeDasharray="3 3" />
+              <XAxis dataKey="category" tick={{ fontSize: 12, fill: "#7c8aa0" }} />
+              <YAxis tick={{ fontSize: 12, fill: "#7c8aa0" }} />
+              <Tooltip
+                contentStyle={{
+                  backgroundColor: "#0e121a",
+                  border: "1px solid rgba(255,255,255,0.14)",
+                  borderRadius: "8px",
+                  color: "#f1f5f9",
+                }}
+              />
+              <Bar
+                dataKey="usd"
+                name="Recoverable ($)"
+                fill="#fb7185"
+                radius={[4, 4, 0, 0]}
+                animationDuration={650}
+              />
+            </BarChart>
+          </ResponsiveContainer>
+        </div>
+      </SectionCard>
 
+      {govResult?.interrupted && govResult.proposal && !isNoOpProposal && (
         <SectionCard
-          title="Proposed Policy Changes (Diff / Merge)"
-          subtitle={
-            selectedAgent
-              ? `Review and merge selected rules into ${selectedAgent.agent_id}`
-              : "Select an agent to review policy diffs"
-          }
-          right={
-            <div className="row" style={{ gap: 6 }}>
-              <button type="button" className="btn btn-sm" disabled={!markdown} onClick={onDownloadMd}>
-                Download Markdown
+          title="Human-in-the-Loop Approval Required"
+          subtitle="Verified LangGraph PolicyPatchProposal awaiting operator decision"
+          right={<span className="pill pill-amber mono">{govResult.proposal.patch_type}</span>}
+        >
+          <div style={{ display: "grid", gap: 10 }}>
+            <p style={{ margin: 0, fontSize: "0.86rem" }}>{govResult.proposal.rationale}</p>
+            <div className="row" style={{ gap: 16, flexWrap: "wrap", fontSize: "0.82rem" }}>
+              {govResult.proposal.proposed_budget_cap_usd != null && (
+                <span className="mono numeric">
+                  Current Cap: {usd(selectedAgent?.budget_limit_usd ?? 0)} → Proposed Cap:{" "}
+                  <strong>{usd(govResult.proposal.proposed_budget_cap_usd)}</strong>
+                </span>
+              )}
+              {govResult.proposal.proposed_purpose && (
+                <span className="mono">
+                  Proposed Purpose: <strong>{govResult.proposal.proposed_purpose}</strong>
+                </span>
+              )}
+              <span className="mono numeric">
+                Est. Saved: <strong>{usd(govResult.proposal.estimated_savings_usd)}</strong>
+              </span>
+              <span className="mono numeric">
+                False-Block Risk: <strong>{govResult.proposal.estimated_false_blocks}</strong>
+              </span>
+            </div>
+            <div className="row" style={{ gap: 8 }}>
+              <button
+                type="button"
+                className="btn btn-sm btn-lime"
+                disabled={Boolean(approving)}
+                onClick={() => void onApproveGovernance(true)}
+              >
+                {approving === "approve" ? "Approving..." : "Approve"}
               </button>
               <button
                 type="button"
-                className="btn btn-sm"
-                disabled={!audit && !report}
-                onClick={() => void onCopyJson()}
+                className="btn btn-sm btn-red"
+                disabled={Boolean(approving)}
+                onClick={() => void onApproveGovernance(false)}
               >
-                Copy JSON
+                {approving === "reject" ? "Rejecting..." : "Reject"}
               </button>
             </div>
-          }
-        >
-          {!selectedAgent || discarded ? (
-            <p style={{ fontSize: "0.86rem" }}>
-              {discarded
-                ? "Proposed changes discarded. Run Audit again to regenerate."
-                : "No agent selected."}
-            </p>
-          ) : (
-            <div className="stack" style={{ gap: 12 }}>
-              <div className="table-wrap">
-                <table>
-                  <thead>
-                    <tr>
-                      <th>Field</th>
-                      <th>Current → Proposed</th>
-                      <th>Reason & Savings</th>
-                      <th style={{ textAlign: "right" }}>Decision</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {proposedChanges.map((ch) => {
-                      const accepted = Boolean(decisions[ch.field]);
-                      return (
-                        <tr key={ch.field}>
-                          <td style={{ fontWeight: 600, color: "var(--ink)" }}>{ch.label}</td>
-                          <td className="mono numeric" style={{ fontSize: "0.8rem" }}>
-                            <span
-                              style={{
-                                color: "var(--neon-coral)",
-                                background: "var(--neon-coral-soft)",
-                                padding: "2px 6px",
-                                borderRadius: 4,
-                              }}
-                            >
-                              {ch.currentVal}
-                            </span>{" "}
-                            →{" "}
-                            <span
-                              style={{
-                                color: "var(--neon-lime)",
-                                background: "var(--neon-lime-soft)",
-                                padding: "2px 6px",
-                                borderRadius: 4,
-                              }}
-                            >
-                              {ch.proposedVal}
-                            </span>
-                          </td>
-                          <td style={{ fontSize: "0.8rem" }}>
-                            <div>{ch.reason}</div>
-                            <div className="mono numeric muted">{ch.savings}</div>
-                          </td>
-                          <td style={{ textAlign: "right" }}>
-                            <div className="row" style={{ justifyContent: "flex-end", gap: 4 }}>
-                              <button
-                                type="button"
-                                className={`btn btn-sm${accepted ? " btn-lime" : ""}`}
-                                onClick={() =>
-                                  setDecisions((d) => ({ ...d, [ch.field]: true }))
-                                }
-                              >
-                                Accept
-                              </button>
-                              <button
-                                type="button"
-                                className={`btn btn-sm${!accepted ? " btn-cyan" : ""}`}
-                                onClick={() =>
-                                  setDecisions((d) => ({ ...d, [ch.field]: false }))
-                                }
-                              >
-                                Keep mine
-                              </button>
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
+          </div>
+        </SectionCard>
+      )}
+
+      {govResult && !govResult.interrupted && govResult.approved !== null && (
+        <div className="card row-between" style={{ padding: "12px 16px", fontSize: "0.82rem" }}>
+          <div className="row" style={{ gap: 10 }}>
+            <span className={`pill ${govResult.approved ? "pill-lime" : "pill-red"}`}>
+              Status: {govResult.resolution_status}
+            </span>
+            {govResult.approved && agentId && (
+              <Link
+                to={`/agents/${encodeURIComponent(agentId)}`}
+                className="btn btn-sm btn-cyan"
+              >
+                View Updated Policy →
+              </Link>
+            )}
+          </div>
+          {govResult.rejected_signatures.length > 0 && (
+            <span className="mono muted">
+              Rejected persisted: {govResult.rejected_signatures.join(", ")}
+            </span>
+          )}
+        </div>
+      )}
+
+      <SectionCard
+        title="CFO executive brief"
+        subtitle="Structured cost incident report"
+        right={
+          <div className="row" style={{ gap: 6 }}>
+            <button type="button" className="btn btn-sm" disabled={!markdown} onClick={onDownloadMd}>
+              Download Markdown
+            </button>
+            <button
+              type="button"
+              className="btn btn-sm"
+              disabled={!audit && !report && !govResult}
+              onClick={() => void onCopyJson()}
+            >
+              Copy JSON
+            </button>
+          </div>
+        }
+      >
+        {!markdown && !audit && !govResult ? (
+          <p className="muted" style={{ fontSize: "0.86rem", margin: 0 }}>
+            Choose an agent and click <strong>Run Audit &amp; Investigate</strong> to generate an incident brief.
+          </p>
+        ) : (
+          <div style={{ display: "grid", gap: 12 }}>
+            <div
+              className="row-between"
+              style={{
+                flexWrap: "wrap",
+                gap: 10,
+                padding: "10px 12px",
+                background: "var(--bg)",
+                border: "1px solid var(--border)",
+                borderRadius: "var(--radius-sm)",
+              }}
+            >
+              <div className="row" style={{ gap: 10, flexWrap: "wrap" }}>
+                <span className="mono" style={{ fontWeight: 600, fontSize: "0.84rem" }}>
+                  {agentId || "—"}
+                </span>
+                <span
+                  className={`pill ${
+                    govResult?.severity === "healthy"
+                      ? "pill-lime"
+                      : govResult?.severity === "scope_drift"
+                        ? "pill-amber"
+                        : recoverable > 0 || govResult?.severity === "loop_storm"
+                          ? "pill-red"
+                          : "pill-lime"
+                  }`}
+                >
+                  {govResult?.severity ?? (recoverable > 0 ? "action_needed" : "healthy")}
+                </span>
               </div>
-              <div className="row-between">
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  disabled={merging}
-                  onClick={() => setDiscarded(true)}
-                >
-                  Discard
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-lime"
-                  disabled={merging || acceptedCount === 0}
-                  onClick={() => void onMergeSelected()}
-                >
-                  {merging
-                    ? "Merging..."
-                    : `Merge ${acceptedCount} selected changes`}
-                </button>
+              <div className="row" style={{ gap: 14, flexWrap: "wrap", fontSize: "0.8rem" }}>
+                <span className="mono numeric">
+                  Recoverable: <strong>{usd(recoverable)}</strong>
+                </span>
+                <span className="mono muted">
+                  {report?.created_at
+                    ? new Date(report.created_at).toLocaleString()
+                    : "Live session"}
+                </span>
               </div>
             </div>
-          )}
-        </SectionCard>
-      </section>
 
-      <SectionCard title="CFO executive brief">
-        {markdown ? (
-          <div className="markdown">
-            <ReactMarkdown remarkPlugins={[remarkGfm]}>{markdown}</ReactMarkdown>
+            <div style={{ display: "grid", gap: 6 }}>
+              {[
+                {
+                  label: "Duplicate Loops",
+                  detail: `${audit?.redundancy_output.flags.length ?? 0} redundancy flags (${audit?.redundancy_output.bloat_flags_count ?? 0} bloat)`,
+                  amount: usd(loopWaste),
+                  flagged: loopWaste > 0,
+                  chip: loopWaste > 0 ? "Waste" : "Clean",
+                },
+                {
+                  label: "Overprovisioned Models",
+                  detail: `${audit?.router_output.flags.length ?? 0} low-complexity frontier calls`,
+                  amount: usd(overspend),
+                  flagged: overspend > 0,
+                  chip: overspend > 0 ? "Overspend" : "Optimal",
+                },
+                {
+                  label: "Quadratic History Risk",
+                  detail: "30-step loop compounds ~9x vs. 10-step context",
+                  amount: selectedAgent?.breaker_enabled ? "Protected" : "Exposed",
+                  flagged: !selectedAgent?.breaker_enabled,
+                  chip: selectedAgent?.breaker_enabled ? "Breaker On" : "Breaker Off",
+                },
+              ].map((row) => (
+                <div
+                  key={row.label}
+                  className="row-between"
+                  style={{
+                    padding: "8px 12px",
+                    border: "1px solid var(--border)",
+                    borderRadius: "var(--radius-sm)",
+                    gap: 10,
+                    flexWrap: "wrap",
+                  }}
+                >
+                  <div style={{ display: "grid", gap: 2 }}>
+                    <strong style={{ fontSize: "0.84rem" }}>{row.label}</strong>
+                    <span className="muted" style={{ fontSize: "0.78rem" }}>
+                      {row.detail}
+                    </span>
+                  </div>
+                  <div className="row" style={{ gap: 10 }}>
+                    <span className="mono numeric" style={{ fontSize: "0.84rem", fontWeight: 600 }}>
+                      {row.amount}
+                    </span>
+                    <span className={`pill ${row.flagged ? "pill-amber" : "pill-lime"}`}>
+                      {row.chip}
+                    </span>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            {markdown && (
+              <details>
+                <summary className="mono" style={{ cursor: "pointer", fontSize: "0.8rem" }}>
+                  View Raw Brief
+                </summary>
+                <div className="markdown" style={{ marginTop: 10 }}>
+                  <ReactMarkdown remarkPlugins={[remarkGfm]}>{markdown}</ReactMarkdown>
+                </div>
+              </details>
+            )}
           </div>
-        ) : (
-          <p style={{ fontSize: "0.88rem" }}>
-            Choose an agent and click Run Audit to generate a structured cost brief.
-          </p>
         )}
       </SectionCard>
     </>

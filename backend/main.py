@@ -30,6 +30,7 @@ from database import (
     ping_db,
     reset_demo_data,
     reset_policy,
+    seed_northstar_demo_db,
     set_workbench_mode,
     upsert_policy,
 )
@@ -83,6 +84,18 @@ def require_operator_key(
 class AuditRequest(BaseModel):
     agent_id: str = Field(min_length=1, max_length=128)
     lookback_hours: int = Field(default=24, ge=1, le=168)
+
+
+class InvestigateRequest(BaseModel):
+    agent_id: str = Field(min_length=1, max_length=128)
+    window_minutes: int = Field(default=60, ge=1, le=1440)
+    thread_id: Optional[str] = Field(default=None, max_length=128)
+
+
+class ApproveRequest(BaseModel):
+    thread_id: str = Field(min_length=1, max_length=128)
+    approved: bool
+    feedback: str = Field(default="", max_length=500)
 
 
 class DemoTriggerRequest(BaseModel):
@@ -288,6 +301,31 @@ async def api_demo_stream_stop():
     return status
 
 
+@app.post("/api/demo/seed-northstar", dependencies=[Depends(require_operator_key)])
+async def api_demo_seed_northstar():
+    summary = seed_northstar_demo_db()
+    broker.publish(
+        {
+            "type": "seed",
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "agent_id": summary["agent_id"],
+            "requested_model": "claude-3-5-sonnet",
+            "served_model": "claude-3-5-sonnet",
+            "actual_cost_usd": summary["total_spend_usd"],
+            "unprotected_cost_usd": summary["total_spend_usd"],
+            "saved_usd": 0.0,
+            "status": "seeded",
+            "reason": "Northstar overnight incident seeded",
+            "log_line": (
+                f"SEED — {summary['agent_id']} ({summary['total_calls']} calls, "
+                f"${summary['total_recoverable_usd']:.2f} recoverable)"
+            ),
+            "workbench_enabled": get_workbench_mode(),
+        }
+    )
+    return summary
+
+
 @app.post("/api/demo/reset", dependencies=[Depends(require_operator_key)])
 async def api_demo_reset():
     await stop_continuous_simulation()
@@ -310,6 +348,28 @@ async def api_demo_reset():
         }
     )
     return {"status": "reset"}
+
+
+@app.post("/agents/investigate", dependencies=[Depends(require_operator_key)])
+def api_agents_investigate(body: InvestigateRequest):
+    from agents.governance_graph import investigate_incident
+
+    return investigate_incident(
+        agent_id=body.agent_id,
+        window_minutes=body.window_minutes,
+        thread_id=body.thread_id,
+    )
+
+
+@app.post("/agents/approve", dependencies=[Depends(require_operator_key)])
+def api_agents_approve(body: ApproveRequest):
+    from agents.governance_graph import approve_incident
+
+    return approve_incident(
+        thread_id=body.thread_id,
+        approved=body.approved,
+        feedback=body.feedback,
+    )
 
 
 @app.post("/api/audit", dependencies=[Depends(require_operator_key)])

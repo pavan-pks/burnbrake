@@ -271,9 +271,9 @@ describe("BurnBrake web app", () => {
                 budget_limit_usd: 5,
                 rate_limit_rpm: 30,
                 is_paused: false,
-                breaker_enabled: true,
+                breaker_enabled: false,
                 circuit_tripped: false,
-                auto_downgrade: true,
+                auto_downgrade: false,
                 allowed_purpose: "",
                 spend_usd: 0.2,
               },
@@ -306,6 +306,52 @@ describe("BurnBrake web app", () => {
           { status: 200 },
         );
       }
+      if (url.endsWith("/agents/investigate")) {
+        return new Response(
+          JSON.stringify({
+            thread_id: "gov-support-bot-1",
+            agent_id: "support-bot",
+            severity: "loop_storm",
+            nodes_visited: ["triage_supervisor", "forensics_agent", "policy_simulator_agent", "verifier_node"],
+            tool_calls: [{ node: "forensics_agent", tool: "detect_repeat_prompt_clusters" }],
+            verifier_retries: 1,
+            proposal: {
+              agent_id: "support-bot",
+              patch_type: "budget_cap",
+              proposed_budget_cap_usd: 2.5,
+              estimated_savings_usd: 0.12,
+              estimated_false_blocks: 0,
+              rationale: "Tighten cap to $2.50",
+              signature: "budget_cap:support-bot:2.5",
+            },
+            rejected_signatures: [],
+            interrupted: true,
+            approved: null,
+            resolution_status: "interrupted",
+            summary: "Loop storm detected.",
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.endsWith("/agents/approve")) {
+        return new Response(
+          JSON.stringify({
+            thread_id: "gov-support-bot-1",
+            agent_id: "support-bot",
+            severity: "loop_storm",
+            nodes_visited: ["triage_supervisor", "forensics_agent", "policy_simulator_agent", "verifier_node", "human_approval"],
+            tool_calls: [{ node: "forensics_agent", tool: "detect_repeat_prompt_clusters" }],
+            verifier_retries: 1,
+            proposal: null,
+            rejected_signatures: [],
+            interrupted: false,
+            approved: true,
+            resolution_status: "approved",
+            summary: "Approved.",
+          }),
+          { status: 200 },
+        );
+      }
       return new Response(JSON.stringify({ detail: "Not found" }), { status: 404 });
     });
     vi.stubGlobal("fetch", fetchMock);
@@ -317,18 +363,23 @@ describe("BurnBrake web app", () => {
     );
 
     expect(
-      await screen.findByRole("heading", { name: "Cost Audit" }, { timeout: 8000 }),
+      await screen.findByRole("heading", { name: /Closed-Loop Cost Audit/i }, { timeout: 8000 }),
     ).toBeInTheDocument();
-    const runBtn = await screen.findByRole("button", { name: "Run Audit" });
+    const runBtn = await screen.findByRole("button", { name: "Run Audit & Investigate" });
     await waitFor(() => expect(runBtn).toBeEnabled());
     fireEvent.click(runBtn);
 
     await waitFor(() => {
-      expect(screen.getByText(/Total runtime: 42\.5 ms/)).toBeInTheDocument();
+      expect(screen.getByText(/Autopsy: 42\.5 ms/)).toBeInTheDocument();
     });
-    expect(screen.getAllByText("OK")).toHaveLength(3);
-    expect(screen.getByText("Proposed Policy Changes (Diff / Merge)")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Merge 2 selected changes" })).toBeInTheDocument();
+    expect(screen.getAllByText("loop_storm").length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByText("Verifier Retries: 1")).toBeInTheDocument();
+    expect(screen.getByText("Human-in-the-Loop Approval Required")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+    await waitFor(() => {
+      expect(screen.getByText("Status: approved")).toBeInTheDocument();
+    });
   }, 15000);
 
   it("supports virtual key rotation, Show revoked, and permanent delete in KeysPage", async () => {
@@ -373,9 +424,9 @@ describe("BurnBrake web app", () => {
                 budget_limit_usd: 5,
                 rate_limit_rpm: 30,
                 is_paused: false,
-                breaker_enabled: true,
+                breaker_enabled: false,
                 circuit_tripped: false,
-                auto_downgrade: true,
+                auto_downgrade: false,
                 allowed_purpose: "",
                 spend_usd: 0,
               },
