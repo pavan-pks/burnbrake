@@ -213,8 +213,8 @@ def api_agents():
 
 
 @app.get("/api/analytics")
-def api_analytics():
-    return get_analytics()
+def api_analytics(hours: Optional[int] = Query(default=None, ge=1, le=168)):
+    return get_analytics() if hours is None else get_analytics(hours=hours)
 
 
 @app.get("/api/projections")

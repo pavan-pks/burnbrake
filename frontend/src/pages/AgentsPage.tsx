@@ -8,14 +8,12 @@ import {
   createCredential,
   getAgents,
   getAnalytics,
-  getCalls,
   issueVirtualKey,
   listCredentials,
   resetPolicy,
   savePolicy,
   type AgentPolicy,
   type AnalyticsResponse,
-  type CallRecord,
   type UpstreamCredential,
 } from "@/lib/api";
 
@@ -39,7 +37,6 @@ export default function AgentsPage() {
   const navigate = useNavigate();
 
   const [agents, setAgents] = useState<AgentPolicy[]>([]);
-  const [calls, setCalls] = useState<CallRecord[]>([]);
   const [timeRange, setTimeRange] = useState<TimeRange>("24h");
   const [analytics, setAnalytics] = useState<AnalyticsResponse | null>(null);
   const [credentials, setCredentials] = useState<UpstreamCredential[]>([]);
@@ -73,9 +70,8 @@ export default function AgentsPage() {
     try {
       const results = await Promise.allSettled([
         getAgents(),
-        getAnalytics(),
+        getAnalytics(RANGE_HOURS[timeRange]),
         listCredentials(),
-        getCalls(200, { includePrompts: false }),
       ]);
 
     if (results[0].status === "fulfilled") setAgents(results[0].value);
@@ -89,7 +85,6 @@ export default function AgentsPage() {
         setCredMode("new");
       }
     }
-    if (results[3].status === "fulfilled") setCalls(results[3].value);
 
     const firstRejected = results.find(
       (r): r is PromiseRejectedResult => r.status === "rejected",
@@ -110,7 +105,7 @@ export default function AgentsPage() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [timeRange]);
 
   useEffect(() => {
     void refresh();
@@ -249,40 +244,18 @@ export default function AgentsPage() {
 
   const activeCount = agents.filter((a) => !a.is_paused && !a.circuit_tripped).length;
 
-  const filteredCalls = useMemo(() => {
-    const cutoff = Date.now() - RANGE_HOURS[timeRange] * 3600_000;
-    return calls.filter((c) => {
-      if (!c.timestamp) return true;
-      const ms = Date.parse(c.timestamp);
-      return Number.isNaN(ms) || ms >= cutoff;
-    });
-  }, [calls, timeRange]);
-
   const fleetStats = useMemo(() => {
-    if (calls.length === 0) {
-      const s = analytics?.summary;
-      return {
-        spend: s?.total_spend_usd ?? 0,
-        unprotected: s?.total_unprotected_usd ?? 0,
-        saved: s?.total_saved_usd ?? 0,
-        rate: s?.savings_rate_pct ?? 0,
-      };
-    }
-    let spend = 0;
-    let unprotected = 0;
-    let saved = 0;
-    for (const c of filteredCalls) {
-      spend += Number(c.cost_usd ?? 0);
-      unprotected += Number(c.unprotected_cost_usd ?? 0);
-      saved += Number(c.saved_usd ?? 0);
-    }
+    const s = analytics?.summary;
+    const spend = s?.total_spend_usd ?? 0;
+    const unprotected = s?.total_unprotected_usd ?? 0;
+    const saved = s?.total_saved_usd ?? 0;
     return {
       spend,
       unprotected,
       saved,
-      rate: unprotected > 0 ? (saved / unprotected) * 100 : 0,
+      rate: unprotected > 0 ? (saved / unprotected) * 100 : (s?.savings_rate_pct ?? 0),
     };
-  }, [calls.length, filteredCalls, analytics]);
+  }, [analytics]);
 
   const sortedAgents = useMemo(() => {
     return [...agents].sort((a, b) => {
@@ -347,9 +320,9 @@ export default function AgentsPage() {
           accent="coral"
         />
         <MetricCard
-          label={`Estimated Savings (${timeRange})`}
+          label={`Blocked Inline (${timeRange})`}
           value={usd(fleetStats.saved)}
-          sub={`${fleetStats.rate.toFixed(1)}% saved`}
+          sub={`${fleetStats.rate.toFixed(1)}% saved inline`}
           accent="lime"
         />
       </section>

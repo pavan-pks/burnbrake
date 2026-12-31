@@ -89,27 +89,73 @@ def _get_pool() -> ThreadedConnectionPool:
     if _pool is None or _pool_url != url:
         if _pool is not None:
             _pool.closeall()
-        connect_kwargs: dict[str, Any] = {"cursor_factory": RealDictCursor}
+        connect_kwargs: dict[str, Any] = {
+            "cursor_factory": RealDictCursor,
+            "keepalives": 1,
+            "keepalives_idle": 30,
+            "keepalives_interval": 10,
+            "keepalives_count": 5,
+        }
         if "sslmode=" not in url and "localhost" not in url and "127.0.0.1" not in url:
             connect_kwargs["sslmode"] = "require"
-        _pool = ThreadedConnectionPool(1, 10, url, **connect_kwargs)
+        _pool = ThreadedConnectionPool(1, 25, url, **connect_kwargs)
         _pool_url = url
     return _pool
 
 
 @contextmanager
 def get_connection():
-    """Yield a pooled PostgreSQL connection with SSL enabled for remote hosts."""
+    """Yield a healthy pooled PostgreSQL connection, evicting stale SSL connections."""
+    import time
+    import psycopg2
+
     pool = _get_pool()
-    conn = pool.getconn()
+    conn = None
+    for attempt in range(4):
+        try:
+            conn = pool.getconn()
+            break
+        except psycopg2.pool.PoolError:
+            if attempt == 3:
+                raise
+            time.sleep(0.05)
+
+    # Verify pooled connection hasn't been closed by Neon idle timeout
+    try:
+        if conn.closed:
+            raise psycopg2.InterfaceError("connection already closed")
+        with conn.cursor() as cur:
+            cur.execute("SELECT 1;")
+        conn.commit()
+    except (psycopg2.OperationalError, psycopg2.InterfaceError):
+        try:
+            pool.putconn(conn, close=True)
+        except Exception:
+            pass
+        conn = pool.getconn()
+
+    discard = False
     try:
         yield conn
         conn.commit()
+    except (psycopg2.OperationalError, psycopg2.InterfaceError):
+        discard = True
+        try:
+            if not conn.closed:
+                conn.rollback()
+        except Exception:
+            pass
+        raise
     except Exception:
-        conn.rollback()
+        try:
+            if not conn.closed:
+                conn.rollback()
+        except Exception:
+            discard = True
         raise
     finally:
-        pool.putconn(conn)
+        if conn is not None:
+            pool.putconn(conn, close=discard or bool(conn.closed))
 
 
 def ping_db() -> bool:
@@ -200,8 +246,15 @@ def insert_call(call_data: dict[str, Any]) -> int:
             return int(row["id"]) if row else 0
 
 
-def get_analytics() -> dict[str, Any]:
+def get_analytics(hours: Optional[int] = None) -> dict[str, Any]:
     """Return chronological timeseries (last 100 calls), model breakdown, and global summary metrics."""
+    bounded_hours = max(1, min(int(hours), 168)) if hours is not None else None
+    where_clause = (
+        "WHERE timestamp >= NOW() - (%s * INTERVAL '1 hour')"
+        if bounded_hours is not None
+        else ""
+    )
+    params: tuple[Any, ...] = (bounded_hours,) if bounded_hours is not None else ()
     with get_connection() as conn:
         with conn.cursor() as cur:
             cur.execute(
@@ -232,7 +285,7 @@ def get_analytics() -> dict[str, Any]:
             rows = cur.fetchall() or []
 
             cur.execute(
-                """
+                f"""
                 SELECT
                     COALESCE(SUM(cost_usd), 0.0)::float AS total_spend_usd,
                     COALESCE(
@@ -247,8 +300,10 @@ def get_analytics() -> dict[str, Any]:
                     COALESCE(SUM(saved_usd), 0.0)::float AS total_saved_usd,
                     COALESCE(SUM(tokens_in + tokens_out), 0)::int AS total_tokens,
                     COUNT(DISTINCT agent_id)::int AS active_agents
-                FROM llm_calls;
-                """
+                FROM llm_calls
+                {where_clause};
+                """,
+                params,
             )
             global_totals = cur.fetchone() or {
                 "total_spend_usd": 0.0,

@@ -249,23 +249,23 @@ def _create_agent_via_wizard(page, cur: HumanCursor, agent_id: str, cap: str, pu
 
     # Step 1: Credential
     if page.locator("#wizard-cred-select").is_visible():
-        cur.click(page, page.locator("button:has-text('Continue →')").first, post_delay_s=1.0)
+        cur.click(page, page.locator("div[role='dialog'] button:has-text('Continue →')").first, post_delay_s=1.0)
     else:
         cur.type_slowly(page, page.locator("#wizard-cred-label"), "Northstar Demo Provider")
         cur.type_slowly(page, page.locator("#wizard-api-key"), "sk-demo-placeholder-key")
-        cur.click(page, page.locator("button:has-text('Save & Continue →')").first, post_delay_s=1.2)
+        cur.click(page, page.locator("div[role='dialog'] button:has-text('Continue →')").first, post_delay_s=1.2)
 
     # Step 2: Policy rules
     page.wait_for_selector("#wizard-agent-id", timeout=10000)
     cur.type_slowly(page, page.locator("#wizard-agent-id"), agent_id)
-    cur.type_slowly(page, page.locator("#wizard-budget-cap"), cap)
+    cur.type_slowly(page, page.locator("#wizard-budget"), cap)
     cur.type_slowly(page, page.locator("#wizard-purpose"), purpose)
-    cur.click(page, page.locator("button:has-text('Save rules →')").first, post_delay_s=1.2)
+    cur.click(page, page.locator("div[role='dialog'] button:has-text('Save rules →')").first, post_delay_s=1.2)
 
     # Step 3: Issue virtual key
-    page.wait_for_selector("button:has-text('Issue Virtual Key')", timeout=10000)
-    cur.click(page, page.locator("button:has-text('Issue Virtual Key')").first, post_delay_s=1.4)
-    key_box = page.locator("div[role='dialog'] code").first
+    page.wait_for_selector("div[role='dialog'] button:has-text('Issue virtual key')", timeout=10000)
+    cur.click(page, page.locator("div[role='dialog'] button:has-text('Issue virtual key')").first, post_delay_s=1.4)
+    key_box = page.locator("div[role='dialog'] .code-block").first
     issued_key = key_box.inner_text().strip() if key_box.is_visible() else "bb_live_demo7a"
     cur.click(page, page.locator("div[role='dialog'] button:has-text('Close')").first, post_delay_s=1.0)
     return issued_key
@@ -305,7 +305,7 @@ def main() -> None:
             "Starting from $0.00 spend and zero active incidents before onboarding company AI agents.",
         )
         time.sleep(3.2)
-        for kpi_label in ["Active Agents", "Total Spend", "Estimated Savings"]:
+        for kpi_label in ["Active Agents", "Total Spend", "Blocked Inline"]:
             kpi = page.locator(f"section[aria-label='Fleet summary'] :has-text('{kpi_label}')").first
             if kpi.is_visible():
                 cur.hover(page, kpi, duration_s=0.6)
@@ -388,7 +388,7 @@ def main() -> None:
             agent_select.select_option("northstar-support")
             time.sleep(1.4)
         cur.click(page, page.locator("button:has-text('Run Audit & Investigate')"), post_delay_s=3.0)
-        page.wait_for_selector("text=Human-in-the-Loop Approval Required", timeout=25000)
+        page.wait_for_selector("text=Human-in-the-Loop Approval Required", timeout=65000)
         time.sleep(3.5)
 
         # Step 6/7 — Inspect Evidence & Approve Patch (~30s)

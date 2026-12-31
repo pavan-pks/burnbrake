@@ -257,8 +257,9 @@ export async function getCalls(
   return Array.isArray(data) ? data : (data.calls ?? []);
 }
 
-export async function getAnalytics(): Promise<AnalyticsResponse> {
-  return apiRequest("/api/analytics");
+export async function getAnalytics(hours?: number): Promise<AnalyticsResponse> {
+  const qs = hours ? `?hours=${encodeURIComponent(String(hours))}` : "";
+  return apiRequest(`/api/analytics${qs}`);
 }
 
 export async function getProjections(): Promise<ProjectionsResponse> {
