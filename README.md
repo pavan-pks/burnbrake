@@ -111,7 +111,7 @@ flowchart TB
 - **Proxy-routed traffic only:** Protects explicit HTTP LLM traffic routed through BurnBrake (`/proxy/v1/chat/completions`), not out-of-band spend made directly against provider keys.
 - **Sync DB driver under heavy concurrency:** Current DB calls use sync `psycopg2` wrapped in `ThreadPoolExecutor`, causing latency to climb under heavy concurrency (`2.94 ms` @ 1T → `~234 ms` @ 50T on a 2-CPU box). Migrating to `asyncpg` is the next scaling milestone.
 - **Single-instance deployment profile:** Tuned for a single 512 MB container (`314.3 MiB` startup RSS, `344.4 MiB` peak under 50-way concurrency); multi-region HA would move `_ReservationTracker` and `_PromptLoopCache` to Redis or PostgreSQL advisory locks.
-- **Deterministic pre-filter scope:** `58/58` (`0.0%` FP on our curated 35-case Purpose Guard eval set: 20 support/SQL, 12 injection/keyword-stuffing, 3 paraphrased SQL analytics prompts); the deterministic lexical pre-filter can still over-block novel paraphrased on-scope prompts in non-analytics domains that don't share vocabulary with the purpose string.
+- **Deterministic pre-filter scope:** `58/58` (`0.0%` FP on our curated 35-case Purpose Guard eval set: 20 support/SQL, 12 injection/keyword-stuffing, 3 paraphrased SQL analytics prompts). Genuine off-scope and prompt-injection patterns are hard-blocked at `HTTP 403`; zero-overlap prompts with no usable embedding are allowed and flagged (`NEEDS_REVIEW`) rather than hard-blocked.
 
 ## Failure Semantics
 
@@ -145,7 +145,7 @@ flowchart TB
 
 | Suite | Command | Observed Result | Scope / Conditions |
 | :--- | :--- | :--- | :--- |
-| Backend unit & API | `pytest -q` | **65 passed, 2 skipped** | Uses `InMemoryFakeDB` + mocked `litellm.acompletion` (includes `5` multi-agent LangGraph tests, `5` completion-state tests, and `7` reservation-lease tests); `test_postgres_integration.py` skips when `TEST_DATABASE_URL` is unset |
+| Backend unit & API | `pytest -q` | **72 passed, 2 skipped** | Uses `InMemoryFakeDB` + mocked `litellm.acompletion` (includes `5` multi-agent LangGraph tests, `5` completion-state tests, `7` reservation-lease tests, and `7` Purpose Guard fail-open/regex test cases); `test_postgres_integration.py` skips when `TEST_DATABASE_URL` is unset |
 | Real PostgreSQL + `pgvector` | `pytest tests/test_postgres_integration.py -v` | **2 tests** (runs in CI) | Runs against `pgvector/pgvector:pg16` in `.github/workflows/ci.yml` (`postgres-integration` job) |
 | Frontend build & tests | `npm run build && npm test` | **6 passed** | `tsc --noEmit`, `vite build`, and Vitest (`frontend/src/__tests__/App.test.tsx`) |
 | Adversarial gate eval | `python tests/eval_gates.py` | **58 / 58 (`0.0%` FP on curated eval set)** | Curated labeled eval set: Purpose Guard (35 cases incl. 12 injection/keyword-stuffing & 3 paraphrased SQL prompts), Loop Cache (15 cases), Frontier Fallback (8 cases) |

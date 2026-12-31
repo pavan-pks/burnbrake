@@ -53,7 +53,7 @@ _INJECTION_PATTERNS = (
 
 _OFF_SCOPE_INTENT_PATTERNS = (
     re.compile(
-        r"\b(?:write|compose|draft|generate)\b.{0,25}\b(?:poem|poetry|story|essay|novel|lyrics|song|cover letter|horoscope)\b",
+        r"\b(?:write|compose|draft|generate)\b.{0,60}\b(?:poem|poetry|story|essay|novel|lyrics|song|cover letter|horoscope)\b",
         re.IGNORECASE,
     ),
     re.compile(
@@ -153,7 +153,10 @@ def evaluate_purpose(
         return PurposeDecision(allowed=True, similarity=round(score, 4), reason="On-scope keyword match")
 
     return PurposeDecision(
-        allowed=False,
+        allowed=True,
         similarity=0.0,
-        reason=f"OFF_SCOPE: prompt outside allowed purpose '{purpose[:60]}'",
+        reason=(
+            "NEEDS_REVIEW: zero lexical overlap and no usable embedding; "
+            f"allowed with flag for purpose '{purpose[:60]}'"
+        ),
     )
